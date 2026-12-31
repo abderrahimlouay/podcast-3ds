@@ -97,7 +97,7 @@ static void start(int64_t id)
 {
     AppTransfer job;
     AppReport r = app_transfer_start(ui.app, id, &job);
-    int64_t space = platform_free_space();
+    const int64_t space = platform_free_space(false); // only when it is known: a full card is noticed when it is written too
     if (r.result == APP_OK && space >= 0 && space < job.size + SPARE) { r.result = APP_NETWORK; r.net = NET_NO_SPACE; }
     if (r.result != APP_OK) {
         app_transfer_end(ui.app, &job, r);

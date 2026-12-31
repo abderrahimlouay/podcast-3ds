@@ -25,11 +25,20 @@ void platform_power_stop(void)
     ptm = closed = false;
 }
 
-int64_t platform_free_space(void)
+// The console counts every free block, which can take many seconds on a large card, and nothing else reaches the card meanwhile.
+int64_t platform_free_space(bool look)
 {
+    static int64_t space = -1;
+    static u64 asked;
+    if (!look || (space >= 0 && osGetTime() - asked < 10 * 60 * 1000)) return space;
     FS_ArchiveResource r;
-    if (R_FAILED(FSUSER_GetSdmcArchiveResource(&r))) return -1;
-    return (int64_t)r.freeClusters * r.clusterSize;
+    const u64 before = osGetTime();
+    platform_doing("asking for the free space");
+    if (R_SUCCEEDED(FSUSER_GetSdmcArchiveResource(&r))) space = (int64_t)r.freeClusters * r.clusterSize;
+    asked = osGetTime();
+    platform_doing("in a page");
+    platform_note("the free space was asked", (int)(asked - before));
+    return space;
 }
 
 void platform_awake(bool on)

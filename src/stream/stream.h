@@ -25,4 +25,5 @@ int64_t stream_size(Stream *s);     // of the whole file. 0: not known yet
 int64_t stream_have(Stream *s);     // so much is there
 bool stream_complete(Stream *s);
 int stream_restarts(Stream *s);     // grows with stream_restart: what was read before is worth nothing
+int stream_slowest(Stream *s);      // ms that one piece took to be written, at most
 int64_t stream_missed(Stream *s, bool forget); // up to where a read wanted to go that came too early. 0: none did

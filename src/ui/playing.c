@@ -34,8 +34,8 @@ static void health(const char *when) // to see how hard the console has to work;
     PlayerHealth h = player_health();
     FILE *f = fopen("sdmc:/3ds/podcast/player.txt", "a");
     if (!f) return;
-    fprintf(f, "%lld %s, episode %lld at %d s of %d: load %d%%, gaps %d, chip %d ms, waits %d, lid %s, speed %d%%\n", (long long)time(NULL), when, (long long)now.id,
-        (int)player_position(), (int)player_duration(), h.load, h.gaps, h.slowest, h.waits, platform_lid_closed() ? "closed" : "open", playing_speed());
+    fprintf(f, "%lld %s, episode %lld at %d s of %d: load %d%%, gaps %d, chip %d ms, waits %d, lid %s, speed %d%%, arrived %d KB, slowest write %d ms\n", (long long)time(NULL), when, (long long)now.id,
+        (int)player_position(), (int)player_duration(), h.load, h.gaps, h.slowest, h.waits, platform_lid_closed() ? "closed" : "open", playing_speed(), now.stream ? (int)(stream_have(now.stream) >> 10) : 0, now.stream ? stream_slowest(now.stream) : 0);
     fclose(f);
 }
 
@@ -122,8 +122,10 @@ static void cannot(PlayerResult r)
 
 static void look_for_chapters(void)
 {
+    platform_doing("looking for chapters");
     chapter_list_free(&now.chapters);
     app_chapters(ui.app, now.id, now.stream, &now.chapters);
+    platform_doing("in a page");
     now.chapters_known = true;
     awake = 3;
 }
@@ -194,7 +196,9 @@ static void loading_step(void)
         }
     }
     if (!s || !stream_size(s) || (stream_have(s) < now.need && !stream_complete(s))) return;
+    platform_doing("opening what has arrived");
     const PlayerResult r = player_open_stream(s, now.position);
+    platform_doing("in a page");
     if (r == PLAYER_WAIT) { // the first time it tells how much is needed: the beginning, up to the place they were at, or tables at the end
         const int64_t have = stream_have(s), size = stream_size(s), missed = stream_missed(s, true), place = now.length > 0 ? size * now.position / now.length : 0;
         int64_t need = have + (64 << 10);

@@ -3,13 +3,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 enum { PIECE = 64 << 10, BLOCK = 32 << 10 }; // the SD card is slow with small pieces, in both directions
 
 struct Stream {
     pthread_mutex_t lock;
-    int holders, restarts;
+    int holders, restarts, slowest;
     char path[512];      // where it is now, "" for nowhere
     FILE *file;          // opened when it is needed
     bool writing, complete;
@@ -79,12 +80,17 @@ void stream_release(Stream *s)
 
 // ---- the writer ----
 
+static int64_t now_ms(void) { struct timeval t; gettimeofday(&t, NULL); return (int64_t)t.tv_sec * 1000 + t.tv_usec / 1000; }
+
 static bool flush(Stream *s)
 {
     if (!s->filled) return true;
+    const int64_t before = now_ms();
     if (!s->file || fseek(s->file, (long)s->written, SEEK_SET) || fwrite(s->piece, 1, s->filled, s->file) != s->filled) return false;
     s->written += (int64_t)s->filled;
     s->filled = 0;
+    const int took = (int)(now_ms() - before);
+    if (took > s->slowest) s->slowest = took;
     return true;
 }
 
@@ -216,6 +222,7 @@ size_t stream_read(Stream *s, int64_t at, void *out, size_t size)
 ASK(int64_t, stream_size, s->whole)
 ASK(int64_t, stream_have, s->written + (int64_t)s->filled)
 ASK(bool, stream_complete, s->complete)
+ASK(int, stream_slowest, s->slowest)
 ASK(int, stream_restarts, s->restarts)
 int64_t stream_missed(Stream *s, bool forget_it)
 {

@@ -24,7 +24,7 @@ void downloads_page(void)
         if (known != downloads_changes()) {
             known = downloads_changes();
             load(&list);
-            int64_t left = platform_free_space();
+            int64_t left = platform_free_space(!playing_sounds());
             if (left >= 0) snprintf(space, sizeof space, W("%d.%d GB free on the SD card"), (int)(left >> 30), (int)((left & 0x3FFFFFFF) * 10 >> 30));
         }
         const int count = list.count < MOST ? list.count : MOST;

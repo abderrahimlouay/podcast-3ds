@@ -22,6 +22,14 @@ static void note(const char *text, int seconds)
     fclose(f);
 }
 
+void platform_note(const char *what, int ms)
+{
+    FILE *f = path ? fopen(path, "a") : NULL;
+    if (!f) return;
+    fprintf(f, "%s: %d ms\n", what, ms);
+    fclose(f);
+}
+
 static void work(void *unused)
 {
     (void)unused;

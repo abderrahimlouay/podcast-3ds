@@ -13,12 +13,13 @@ void platform_awake(bool on); // while on, closing the lid does not stop the pro
 void platform_watch_start(const char *log); // writes to this file when platform_beat was not called for 5 seconds
 void platform_watch_stop(void);
 void platform_beat(void);
+void platform_note(const char *what, int ms); // into the log
 void platform_doing(const char *what); // a constant text
 bool platform_lid_closed(void); // call it often: it also turns the light of the screens off and on
 
 #include <stdint.h>
 #include "../stream/stream.h"
-int64_t platform_free_space(void); // bytes on the SD card; -1: unknown
+int64_t platform_free_space(bool look); // bytes on the SD card; -1: unknown
 
 // ---- player.c: one audio file, played by a thread of its own ----
 typedef enum { PLAYER_OK, PLAYER_NO_FILE, PLAYER_UNKNOWN, PLAYER_NO_MEMORY, PLAYER_NO_SOUND, PLAYER_WAIT } PlayerResult; // WAIT: not enough has arrived; NO_SOUND: dspfirm.cdc is missing

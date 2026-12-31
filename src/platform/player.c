@@ -5,8 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { AHEAD = 64 << 10, AGAIN = 256 << 10 }; // bytes that must be there to decode on; and after the sound had to stop
-enum { BUFFERS = 16, FRAMES = 4608 }; // 1.6 s at 44100 Hz: the SD card pauses at times
+enum { AHEAD = 64 << 10, AGAIN = 256 << 10 }; // bytes that must be there to decode on; and after the sound had to stop, twice that after the first time
+enum { BUFFERS = 48, FRAMES = 4608 }; // 5 s at 44100 Hz: the SD card pauses at times, and holds up everything
 
 static struct {
     LightLock lock; // for everything below, between the thread and the rest of the app
@@ -151,8 +151,9 @@ static void work(void *unused)
         p.changing = false;
         doing = "waits for its lock";
         LightLock_Lock(&p.lock);
+        doing = "asks what has arrived";
         const bool room = p.chip && !p.ended && !p.drained && !waiting(&p.buffers[p.next]);
-        const bool fed = room && audio_ready(p.audio, p.hungry ? AGAIN : AHEAD);
+        const bool fed = room && audio_ready(p.audio, p.hungry ? AGAIN << (p.waits > 1) : AHEAD);
         if (room && !fed && !p.hungry && !queued()) { p.hungry = true; p.waits++; p.started = false; }
         if (fed) {
             p.hungry = false;

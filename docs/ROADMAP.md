@@ -41,4 +41,6 @@ While the app is used, the player adds a line to `/3ds/podcast/player.txt` every
 
 **First log of the player**, an MP3 of 128 kbit/s: decoding took 27 to 29 % of the processor at 1.25x, and the sound never ran out in five minutes. By that, 2x should take less than half. The last line, 5 seconds after a pause, says that the app stood still while it waited for the system (HOME menu or sleep), and nothing follows it. The listener had pressed HOME: it froze there. Since then the app gives the sound chip back when it pauses and before the HOME menu opens, and holds `gsp::Lcd` only for a moment. Confirmed on the console: it comes back every time. Getting the chip again took 5 seconds once, so the player's thread does it and the screens do not wait. The emulator has no HOME menu.
 
+**First log of streaming**, an MP3 of 192 kbit/s, which needs 24 KB/s: the Wi-Fi gave 19 KB/s, so in seven minutes the sound waited 6 times for the network. It also ran out 4 times, and at the beginning the app stood still for 10 seconds, waiting for the SD card. The likely reason, not proven: asking for the free space makes the console count the blocks of the card, 3.9 million here. Since then the app does not ask while something plays, writes down how long it took, and keeps 5 seconds of sound ready instead of 1.6.
+
 Not planned: synchronisation with other apps, video podcasts.
