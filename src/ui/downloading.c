@@ -231,16 +231,20 @@ void downloads_text(int64_t id, int error, char *out, size_t size)
     if (error > 0) {
         AppReport r = { .result = error >> 8, .net = error & 255 };
         snprintf(out, size, "%s", report_text(&r));
-    } else if (downloads_running() != id) snprintf(out, size, paused ? "Paused" : "Waiting");
+    } else if (downloads_running() != id) snprintf(out, size, paused ? W("Paused") : W("Waiting"));
     else {
         watched = true;
         const int done = d.done, total = d.total;
-        if (!done) { snprintf(out, size, "Connecting..."); return; }
+        if (!done) { snprintf(out, size, W("Connecting...")); return; }
         if (!d.since) { d.since = osGetTime(); d.from = done; }
         const int seconds = (int)((osGetTime() - d.since) / 1000), speed = seconds > 5 ? (done - d.from) / seconds : 0;
-        if (total > 0 && total < 10 << 10) snprintf(out, size, "%d of %d KB", done, total);
-        else snprintf(out, size, total ? "%d of %d MB" : "%d MB", done >> 10, total >> 10);
-        size_t n = strlen(out);
-        if (speed && total) snprintf(out + n, size - n, "  \xC2\xB7  %d min left", (total - done) / speed / 60 + 1);
+        if (total > 0 && total < 10 << 10) snprintf(out, size, W("%d of %d KB"), done, total);
+        else snprintf(out, size, total ? W("%d of %d MB") : W("%d MB"), done >> 10, total >> 10);
+        if (speed && total) {
+            char rest[40];
+            snprintf(rest, sizeof rest, W("%d min left"), (total - done) / speed / 60 + 1);
+            const size_t n = strlen(out);
+            snprintf(out + n, size - n, "  \xC2\xB7  %s", rest);
+        }
     }
 }

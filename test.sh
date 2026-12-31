@@ -3,6 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 python3 tests/check_layers.py
+python3 tests/check_words.py
 cmake -S . -B build-pc -DSANITIZE=ON $CMAKE_ARGS >/dev/null
 cmake --build build-pc -j 6 >build-pc/build.log 2>&1 || { cat build-pc/build.log; exit 1; }
 grep -E 'warning:' build-pc/build.log || true

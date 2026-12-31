@@ -25,7 +25,7 @@ void ui_message(const char *title, const char *text)
         box(0, 0, TOP_W, 68, t.paper);
         label(title, TOP_W / 2, 34, 21, t.ink, true, TEXT_CENTER, TOP_W - 20);
         lower();
-        done |= button(60, 90, 200, 56, "OK (A)", t.accent, t.on);
+        done |= button(60, 90, 200, 56, W("OK (A)"), t.accent, t.on);
         end();
     }
     layout_free(&l);
@@ -49,11 +49,11 @@ int choose(const char *title, const char *const *options, int count, int at)
             int y = Y + i * ROW - list.scroll;
             bool on = i == list.at;
             panel(8, y, LOW_W - 16, ROW - 4, on ? t.accent : t.panel);
-            label(options[i], 20, y + 7, 15, on ? t.on : t.ink, false, TEXT_LEFT, LOW_W - 40);
+            title_label(options[i], 20, y + 7, LOW_W - 40, 15, on ? t.on : t.ink, false);
         }
         box(0, 0, LOW_W, Y - 2, t.paper);
         label(title, 12, 9, 14, t.faint, true, TEXT_LEFT, 210);
-        if (quiet_button(LOW_W - 78, 5, 70, 26, "Back (B)")) picked = -1;
+        if (quiet_button(LOW_W - 78, 5, 70, 26, W("Back (B)"))) picked = -1;
         end();
     }
     fresh();
@@ -102,28 +102,32 @@ void work_run(const char *title, void (*action)(Work *), void *argument, Work *w
         if (down & KEY_B) w->cancelled = true;
         if (frame % 6 == 0 && !platform_lid_closed()) awake = 1;
         if (!begin()) continue;
-        char text[80] = "";
+        char text[120] = "";
         label(title, TOP_W / 2, 70, 20, t.ink, true, TEXT_CENTER, TOP_W - 20);
-        if (w->feeds) snprintf(text, sizeof text, "%d of %d", w->feed + 1 < w->feeds ? w->feed + 1 : w->feeds, w->feeds);
+        if (w->feeds) snprintf(text, sizeof text, W("%d of %d"), w->feed + 1 < w->feeds ? w->feed + 1 : w->feeds, w->feeds);
         label(text, TOP_W / 2, 104, 15, t.faint, false, TEXT_CENTER, TOP_W - 20);
         int done = w->done, total = w->total;
-        if (w->cancelled) snprintf(text, sizeof text, "Stopping...");
-        else if (!w->progressed) snprintf(text, sizeof text, "One moment...");
-        else if (total && done >= total) snprintf(text, sizeof text, "One moment...");
-        else if (!done) snprintf(text, sizeof text, "Connecting...");
+        if (w->cancelled) snprintf(text, sizeof text, W("Stopping..."));
+        else if (!w->progressed) snprintf(text, sizeof text, W("One moment..."));
+        else if (total && done >= total) snprintf(text, sizeof text, W("One moment..."));
+        else if (!done) snprintf(text, sizeof text, W("Connecting..."));
         else if (total > 4096) { // an episode
             if (first < 0) { first = done; since = osGetTime(); }
             int seconds = (int)((osGetTime() - since) / 1000), speed = seconds > 5 ? (done - first) / seconds : 0;
-            snprintf(text, sizeof text, "%d of %d MB", done >> 10, total >> 10);
-            if (speed) snprintf(text + strlen(text), sizeof text - strlen(text), "  \xC2\xB7  %d min left", (total - done) / speed / 60 + 1);
-        } else snprintf(text, sizeof text, total ? "%d of %d KB" : "%d KB", done, total);
+            snprintf(text, sizeof text, W("%d of %d MB"), done >> 10, total >> 10);
+            if (speed) {
+                strcat(text, "  \xC2\xB7  ");
+                snprintf(text + strlen(text), sizeof text - strlen(text), W("%d min left"), (total - done) / speed / 60 + 1);
+            }
+        } else if (total) snprintf(text, sizeof text, W("%d of %d KB"), done, total);
+        else snprintf(text, sizeof text, W("%d KB"), done);
         label(text, TOP_W / 2, 130, 15, t.faint, false, TEXT_CENTER, TOP_W - 20);
         box(100, 164, 200, 4, t.line);
         if (w->feeds > 1) box(100, 164, 200 * w->feed / w->feeds, 4, t.accent);
         else if (total) box(100, 164, done < total ? (int)(200LL * done / total) : 200, 4, t.accent);
         else box(100 + frame * 2 % 160, 164, 40, 4, t.accent);
         lower();
-        if (w->progressed && quiet_button(60, 90, 200, 56, "Cancel (B)")) w->cancelled = true;
+        if (w->progressed && quiet_button(60, 90, 200, 56, W("Cancel (B)"))) w->cancelled = true;
         end();
     }
     if (worker) { threadJoin(worker, U64_MAX); threadFree(worker); }
@@ -137,17 +141,17 @@ const char *report_text(const AppReport *r)
     static char text[240];
     switch (r->result) {
     case APP_OK: case APP_NOTHING_NEW: return "";
-    case APP_NOT_A_FEED: return "There is no podcast at this address. It must be the address of the feed (RSS), not of a web page.";
-    case APP_UNKNOWN: return "It is not there any more.";
-    case APP_STORAGE: snprintf(text, sizeof text, "The library could not be written. Is the SD card full?\n%s", r->message); return text;
+    case APP_NOT_A_FEED: return W("There is no podcast at this address. It must be the address of the feed (RSS), not of a web page.");
+    case APP_UNKNOWN: return W("It is not there any more.");
+    case APP_STORAGE: snprintf(text, sizeof text, W("The library could not be written. Is the SD card full?\n%s"), r->message); return text;
     case APP_NETWORK: break;
     }
     switch (r->net) {
-    case NET_NO_CONNECTION: return "No connection. Is Wi-Fi on, and is the address right?";
-    case NET_NOT_SECURE: return "The connection is not safe. A wrong date on the console causes this too: please check it.";
-    case NET_REFUSED: snprintf(text, sizeof text, "The server refused.\n%s", r->message); return text;
-    case NET_TOO_LARGE: return "This feed is too large.";
-    case NET_NO_SPACE: return "The SD card is full, or cannot be written.";
-    default: return "It was stopped.";
+    case NET_NO_CONNECTION: return W("No connection. Is Wi-Fi on, and is the address right?");
+    case NET_NOT_SECURE: return W("The connection is not safe. A wrong date on the console causes this too: please check it.");
+    case NET_REFUSED: snprintf(text, sizeof text, W("The server refused.\n%s"), r->message); return text;
+    case NET_TOO_LARGE: return W("This feed is too large.");
+    case NET_NO_SPACE: return W("The SD card is full, or cannot be written.");
+    default: return W("It was stopped.");
     }
 }

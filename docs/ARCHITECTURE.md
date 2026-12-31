@@ -20,7 +20,7 @@ The app is a set of small modules, one folder each in `src`. Each does one job a
 | Module | Its job | May use | Exists |
 |---|---|---|---|
 | `model` | `Feed` and `Episode`: plain data | nothing | yes |
-| `parser` | Turns RSS, Atom and OPML text into the model | `model` | yes |
+| `parser` | Turns RSS, Atom and OPML text into the model; reads JSON, and chapters from audio files, JSON and show notes | `model` | yes |
 | `storage` | Keeps subscriptions, episodes, queue and settings (SQLite) | `model` | yes |
 | `net` | HTTP requests and downloads | `model`, `stream` | yes |
 | `playback` | Reads an audio file as samples, with seeking: MP3, AAC in MP4, Opus. `stretch` plays them faster or slower at the same pitch | `model`, `stream` | yes |
@@ -73,6 +73,7 @@ Each page is one function in `src/ui/..._page.c` with a loop of its own: `tick` 
 | `playing.c` | no page: the episode that is played, for all of them |
 | `dialogs.c` | questions, messages, waiting |
 | `keyboard.c` | typing words (Latin, Arabic) and web addresses |
+| `words.c` | the texts in French and Arabic. `W("...")` gives the one of their language; `tests/check_words.py` finds missing ones |
 | `text.c` | text of any language: order, joined letters, line breaks |
 
 ## Where to change what
@@ -88,3 +89,5 @@ Each page is one function in `src/ui/..._page.c` with a loop of its own: `tick` 
 | add a module | a folder in `src`, a `module(...)` line in `CMakeLists.txt`, its rule in `tests/check_layers.py`, a row above |
 
 **The database:** never change a migration that was released. Add another one, and the file on the SD card is updated when the app starts.
+
+**Arabic** turns the whole interface around: with `mirror` set, `box`, `label`, `icon`, `cover_draw`, `layout_draw` and `inside` put the left at the right, so the pages are written once, from left to right. It is off where direction has another meaning: the line of time and the keyboard.

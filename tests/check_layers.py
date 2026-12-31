@@ -9,7 +9,7 @@ ALLOWED = {
     "storage": {"model"},
     "stream": set(),
     "net": {"model", "stream"},
-    "app": {"model", "parser", "storage", "net", "picture", "stream"},
+    "app": {"model", "page", "parser", "storage", "net", "picture", "stream"},
     "platform": {"model", "playback", "stream"},
     "page": set(),
     "picture": set(),

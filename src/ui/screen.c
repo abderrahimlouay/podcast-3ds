@@ -7,6 +7,7 @@ static const Theme LIGHT = {0xFFFFFF, 0xF3F0EF, 0xE0DBD9, 0x171314, 0x675E60, 0x
 static const Theme NIGHT = {0x171314, 0x272122, 0x3F3738, 0xF6F2F1, 0xB5ABAC, 0xF2606A, 0x171314};
 Theme t;
 bool dark;
+int screen_w = TOP_W;
 C3D_RenderTarget *top_target, *low_target;
 u32 down, held;
 bool touching, tapped, dragged;
@@ -16,7 +17,7 @@ bool came_back;
 bool leaving; // the HOME menu or the power button asked us to stop
 
 static u32 rgba(uint32_t c, int alpha) { return C2D_Color32(c >> 16, c >> 8 & 255, c & 255, alpha); }
-void box(int x, int y, int w, int h, uint32_t c) { C2D_DrawRectSolid(x, y, 0, w, h, rgba(c, 255)); }
+void box(int x, int y, int w, int h, uint32_t c) { C2D_DrawRectSolid(flip(x, w), y, 0, w, h, rgba(c, 255)); }
 void panel(int x, int y, int w, int h, uint32_t c) // with cut corners
 {
     box(x + 2, y, w - 4, h, c);
@@ -69,13 +70,14 @@ bool begin(void) // false when nothing changed: the last picture stays and the b
     C2D_TargetClear(top_target, rgba(t.paper, 255));
     C2D_TargetClear(low_target, rgba(t.paper, 255));
     C2D_SceneBegin(top_target);
+    screen_w = TOP_W;
     return true;
 }
-void lower(void) { C2D_SceneBegin(low_target); }
+void lower(void) { C2D_SceneBegin(low_target); screen_w = LOW_W; }
 void end(void) { if (text_crowded()) awake = 2; C3D_FrameEnd(0); platform_doing("in a page"); }
 void fresh(void) { tapped = touching = false; down = 0; awake = 3; }
 
-bool inside(int x, int y, int w, int h, int px, int py) { return px >= x && px < x + w && py >= y && py < y + h; }
+bool inside(int x, int y, int w, int h, int px, int py) { if (mirror) x = LOW_W - x - w; return px >= x && px < x + w && py >= y && py < y + h; }
 static bool pressed(int x, int y, int w, int h) { return touching && !dragged && inside(x, y, w, h, start_x, start_y); }
 bool hit(int x, int y, int w, int h) { return tapped && inside(x, y, w, h, start_x, start_y); }
 static uint32_t shade(uint32_t c) { return (c >> 1 & 0x7F7F7F) + (c >> 2 & 0x3F3F3F); }
@@ -110,7 +112,7 @@ bool header(const char *title, int room)
     box(0, HEADER - 1, LOW_W, 1, t.line);
     if (pressed(0, 0, 44, HEADER)) box(0, 0, 44, HEADER - 1, t.panel);
     icon_middle(ICON_BACK, 22, HEADER / 2, t.ink);
-    label(title, 46, 11, 16, t.ink, true, TEXT_LEFT, LOW_W - 58 - room);
+    title_label(title, 46, 11, LOW_W - 58 - room, 16, t.ink, true);
     return hit(0, 0, 44, HEADER);
 }
 void bar(int x, int y, int w, int h, int at, int whole)
@@ -120,7 +122,7 @@ void bar(int x, int y, int w, int h, int at, int whole)
 }
 void title_label(const char *text, int x, int y, int w, int px, uint32_t color, bool bold)
 {
-    if (text_rtl(text)) label(text, x + w, y, px, color, bold, TEXT_RIGHT, w);
+    if (text_far(text)) label(text, x + w, y, px, color, bold, TEXT_RIGHT, w);
     else label(text, x, y, px, color, bold, TEXT_LEFT, w);
 }
 void draw_strip(int y)
@@ -131,7 +133,7 @@ void draw_strip(int y)
     box(0, y, LOW_W, STRIP, t.ink);
     icon(playing_sounds() ? ICON_PAUSE_16 : ICON_PLAY_16, 12, y + 10, t.paper);
     const int w = *left ? label(left, LOW_W - 12, y + 9, 13, t.paper, true, TEXT_RIGHT, 0) + 10 : 0;
-    label(playing_title(), 40, y + 8, 14, t.paper, false, TEXT_LEFT, LOW_W - 52 - w);
+    title_label(playing_title(), 40, y + 8, LOW_W - 52 - w, 14, t.paper, false);
     box(0, y + STRIP - 3, LOW_W, 3, t.faint);
     if (whole > 0) box(0, y + STRIP - 3, (int)((int64_t)LOW_W * (at < whole ? at : whole) / whole), 3, t.accent);
 }

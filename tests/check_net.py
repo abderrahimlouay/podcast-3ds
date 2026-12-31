@@ -1,6 +1,7 @@
 """Runs the PC program against a server that behaves well and badly: check_net.py PODCAST_PROGRAM"""
 import gzip
 import http.server
+import json
 import os
 import pathlib
 import random
@@ -60,13 +61,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def serve(self):
         requests.append((self.path, dict(self.headers)))
         port = self.server.server_address[1]
-        path, asked = self.path, self.headers
+        path, asked = self.path.replace("?2", ""), self.headers
         audio, tag = state["audio"], state["tag"]
         if path == "/feed":
             tag = f'"{state["episodes"]}"'
             if asked.get("If-None-Match") == tag:
                 return self.answer(304, ETag=tag)
             return self.answer(200, feed(state["episodes"], port=port), ETag=tag)
+        if path == "/with-chapters":
+            return self.answer(200, f"<rss><channel><title>C</title><item><title>In a file</title><guid>1</guid><enclosure url='http://127.0.0.1:{port}/audio' type='audio/mpeg'/>"
+                               f"<podcast:chapters url='http://127.0.0.1:{port}/chapters.json'/></item>"
+                               f"<item><title>In the notes</title><guid>2</guid><description>&lt;p&gt;0:00 Hello&lt;br&gt;1:10 Q &amp;amp; A&lt;/p&gt;&lt;p&gt;5:00 End&lt;/p&gt;</description><enclosure url='http://127.0.0.1:{port}/audio?2' type='audio/mpeg'/></item>"
+                               "</channel></rss>".encode())
+        if path == "/chapters.json":
+            return self.answer(200, b'{"chapters":[{"startTime":0,"title":"First"},{"startTime":61.2,"title":"Second"}]}')
+        if path.startswith("/search"):
+            return self.answer(200, json.dumps({"resultCount": 3, "results": [{"collectionName": "بودكاست", "artistName": "A", "feedUrl": "https://x.org/1", "artworkUrl100": "https://x.org/1.jpg", "trackCount": 7, "genres": ["B", "C"]},
+                                                                              {"collectionName": "No feed"}, {"collectionName": "Two", "feedUrl": "https://x.org/2"}]}).encode())
         if path == "/gzip":
             return self.answer(200, gzip.compress(feed(2, port=port)), Content_Encoding="gzip")
         if path in ("/good", "/new-home", "/new-home-2"):
@@ -226,6 +237,33 @@ run("a", "listened", episode, 3571, 3600)
 check(mark().endswith("P"), "the last half minute is the end")
 run("a", "listened", episode, 20, 40)
 check(mark().endswith("P"), "played stays played")
+
+# How long, chapters, searching
+run("a", "listened", episode, 30, 3600, 25)
+run("a", "listened", episode, 60, 3600, 30)
+code, out = run("a", "heard")
+check(out.startswith("55 today\n55\t"), f"time heard: {out}")
+run("ch", "add", f"{site}/with-chapters")
+notes, in_file = (next(l.split("\t")[0] for l in run("ch", "episodes")[1].splitlines() if l.endswith(e)) for e in ("In the notes", "In a file"))
+check(run("ch", "chapters", notes)[1] == "0\tHello\n70\tQ & A\n300\tEnd\n", f"chapters in the notes: {run('ch', 'chapters', notes)}")
+before = state.get("mode"); state["mode"] = ""
+check(run("ch", "chapters", in_file)[1] == "" and run("ch", "download", in_file)[0] == 0 and run("ch", "chapters", in_file)[1] == "0\tFirst\n61\tSecond\n", "chapters in a file")
+check(run("ch", "delete", in_file)[0] == 0 and not list((work / "ch" / "episodes").iterdir()), "they go with the audio")
+sound = state["audio"]
+(work / "chapters.txt").write_text(";FFMETADATA1\n" + "".join(f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={a}\nEND={b}\ntitle={n}\n" for a, b, n in ((0, 2500, "Une é"), (2500, 9000, "اثنان"))))
+for name, *options in (("c.mp3", "-id3v2_version", "3"), ("c4.mp3", "-id3v2_version", "4"), ("c.m4a", "-c:a", "aac"), ("c.opus", "-c:a", "libopus")):
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=9:r=48000", "-i", work / "chapters.txt", "-map", "0", "-map_chapters", "1", *options, "-y", work / name], check=True)
+    state["audio"] = (work / name).read_bytes()
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "json", work / name], capture_output=True, check=True)
+    second = int(float(json.loads(probe.stdout)["chapters"][1]["start_time"]))  # ffmpeg moves it in Opus files
+    code, out = run("ch", "download", notes)
+    check(code == 0 and run("ch", "chapters", notes)[1] == f"0\tUne é\n{second}\tاثنان\n", f"chapters in {name}: {out} {run('ch', 'chapters', notes)}")
+    run("ch", "delete", notes)
+state["mode"], state["audio"] = before, sound
+code, out = run("a", "search", "علم & فن", DIRECTORY=f"{site}/search?term=")
+check(code == 0 and out.splitlines()[1:] == ["بودكاست\tA\t7\thttps://x.org/1\thttps://x.org/1.jpg", "Two\t\t0\thttps://x.org/2\t"], f"search: {out}")
+check(requests[-1][0] == "/search?term=%D8%B9%D9%84%D9%85%20%26%20%D9%81%D9%86", f"asked: {requests[-1][0]}")
+check(run("a", "search", "x", DIRECTORY=f"{site}/good?")[0] and not (work / "a" / "search.tmp").exists(), "not a directory")
 
 # Covers
 picture = work / "cover.png"

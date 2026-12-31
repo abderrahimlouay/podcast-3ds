@@ -1,5 +1,8 @@
 #include "app.h"
 #include "../parser/feed_parser.h"
+#include "../page/page.h"
+#include "../parser/chapters.h"
+#include "../parser/json.h"
 #include "../parser/opml.h"
 #include "../picture/picture.h"
 #include <dirent.h>
@@ -11,7 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { MAX_PATH = 512, MAX_FEED = 64 << 20, MAX_OPML = 8 << 20, MAX_IMAGE = 12 << 20 };
+enum { MAX_PATH = 512, MAX_FEED = 64 << 20, MAX_OPML = 8 << 20, MAX_IMAGE = 12 << 20, MAX_CHAPTERS = 1 << 20, MAX_SEARCH = 2 << 20 };
 struct App { char folder[256]; char *certificates; Storage *storage; Net *net; };
 
 App *app_open(const char *folder, const char *certificates)
@@ -208,6 +211,120 @@ int app_refresh_all(App *a, AppProgress progress, AppEach *each, void *user)
     return added;
 }
 
+// ---- Chapters ----
+
+static char *whole_file(const char *path, long most, size_t *length) // NULL: not there, empty or too large
+{
+    FILE *file = fopen(path, "rb");
+    char *data = NULL;
+    long size = -1;
+    if (file && !fseek(file, 0, SEEK_END)) size = ftell(file);
+    if (size > 0 && size <= most) data = malloc((size_t)size);
+    if (data) { rewind(file); size = (long)fread(data, 1, (size_t)size, file); }
+    if (file) fclose(file);
+    *length = data ? (size_t)size : 0;
+    return data;
+}
+
+static void chapters_path(const App *a, int64_t id, char *path) { snprintf(path, MAX_PATH, "%s/episodes/%lld.chapters", a->folder, (long long)id); }
+static size_t read_audio(void *stream, int64_t at, void *out, size_t size) { return stream_read(stream, at, out, size); }
+
+static void from_notes(const char *notes, ChapterList *list)
+{
+    Page page;
+    Str text = { 0 };
+    page_read(&page, notes);
+    for (int i = 0; i < page.count; i++) if (page.runs[i].kind == RUN_TEXT) str_puts(&text, page.runs[i].text); else str_putc(&text, '\n');
+    page_free(&page);
+    if (text.p) chapters_from_text(text.p, list);
+    str_free(&text);
+}
+
+void app_chapters(App *a, int64_t id, Stream *stream, ChapterList *list)
+{
+    char path[MAX_PATH];
+    size_t length;
+    Episode e;
+    *list = (ChapterList){ 0 };
+    if (!storage_episode(a->storage, id, &e)) return;
+    chapters_path(a, id, path);
+    char *json = whole_file(path, MAX_CHAPTERS, &length);
+    if (json) chapters_from_json(json, length, list);
+    free(json);
+    if (!list->count) {
+        Stream *s = stream ? stream_hold(stream) : e.file ? stream_file(e.file) : NULL;
+        if (s) chapters_from_audio(read_audio, s, stream_size(s), list);
+        stream_release(s);
+    }
+    if (!list->count && e.notes) from_notes(e.notes, list);
+    while (list->count && e.duration > 0 && list->items[list->count - 1].start >= e.duration) free(list->items[--list->count].title);
+    episode_clear(&e);
+}
+
+// ---- Searching ----
+
+const char *app_directory = "https://itunes.apple.com/search?media=podcast&limit=30&term=";
+
+void found_list_free(FoundList *list)
+{
+    for (int i = 0; i < list->count; i++) { Found *f = &list->items[i]; free(f->title); free(f->author); free(f->kind); free(f->url); free(f->image); }
+    free(list->items);
+    *list = (FoundList){ 0 };
+}
+
+typedef struct { FoundList *list; int room; } Finding;
+static void found_value(void *user, const char *path, const char *text)
+{
+    Finding *f = user;
+    int at, used = 0;
+    if (sscanf(path, "results.%d%n", &at, &used) != 1 || at < 0 || at >= 200) return;
+    if (at >= f->room) {
+        Found *more = realloc(f->list->items, (size_t)(at + 16) * sizeof *more);
+        if (!more) return;
+        memset(more + f->room, 0, (size_t)(at + 16 - f->room) * sizeof *more);
+        f->list->items = more;
+        f->room = at + 16;
+    }
+    if (at >= f->list->count) f->list->count = at + 1;
+    Found *one = &f->list->items[at];
+    const char *name = path + used;
+    if (!strcmp(name, ".collectionName")) text_set(&one->title, text);
+    if (!strcmp(name, ".artistName")) text_set(&one->author, text);
+    if (!strcmp(name, ".primaryGenreName")) text_set(&one->kind, text);
+    if (!strcmp(name, ".feedUrl")) text_set(&one->url, text);
+    if (!strcmp(name, ".artworkUrl100")) text_set(&one->image, text);
+    if (!strcmp(name, ".trackCount")) one->episodes = atoi(text);
+}
+
+AppReport app_search(App *a, const char *words, AppProgress progress, FoundList *list)
+{
+    char address[1024], path[MAX_PATH];
+    size_t n = (size_t)snprintf(address, sizeof address, "%s", app_directory), length;
+    for (const unsigned char *p = (const unsigned char *)words; *p && n + 4 < sizeof address; p++) {
+        const bool plain = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9');
+        n += (size_t)snprintf(address + n, sizeof address - n, plain ? "%c" : "%%%02X", *p);
+    }
+    NetAnswer answer;
+    *list = (FoundList){ 0 };
+    snprintf(path, sizeof path, "%s/search.tmp", a->folder);
+    const NetResult net = net_get(a->net, &(NetRequest){ .url = address, .max_size = MAX_SEARCH, .progress = progress.progress, .user = progress.user }, path, &answer);
+    AppReport r = report(net == NET_OK ? APP_OK : APP_NETWORK, 0, answer.message);
+    r.net = net;
+    net_answer_clear(&answer);
+    char *data = net == NET_OK ? whole_file(path, MAX_SEARCH, &length) : NULL;
+    unlink(path);
+    if (net == NET_OK && (!data || !json_read(data, length, found_value, &(Finding){ .list = list }))) { r.result = APP_NETWORK; r.net = NET_REFUSED; }
+    free(data);
+    int kept = 0;
+    for (int i = 0; i < list->count; i++) { // some have no public feed
+        Found *f = &list->items[i], none = { 0 };
+        if (f->url && f->title) { Found swap = list->items[kept]; list->items[kept++] = *f; *f = swap; }
+        else { free(f->title); free(f->author); free(f->kind); free(f->url); free(f->image); *f = none; }
+    }
+    list->count = kept;
+    return r;
+}
+
 // ---- Downloads ----
 
 static const char *ending(const Episode *e)
@@ -270,6 +387,10 @@ AppReport app_transfer_start(App *a, int64_t id, AppTransfer *t)
         t->image = strdup(e.image_url);
         app_picture_path(a, e.image_url, t->image_path, sizeof t->image_path);
     }
+    if (e.chapters_url) {
+        t->chapters = strdup(e.chapters_url);
+        chapters_path(a, id, t->chapters_path);
+    }
     episode_clear(&e);
     return t->url ? r : report(APP_STORAGE, t->feed, "no memory");
 }
@@ -287,14 +408,18 @@ AppReport app_transfer_run(Net *net, const AppTransfer *t, AppProgress progress)
         r.net = NET_REFUSED;
     }
     net_answer_clear(&answer);
+    if (r.result == APP_OK && t->chapters) { // it is no loss without them
+        net_get(net, &(NetRequest){ .url = t->chapters, .max_size = MAX_CHAPTERS }, t->chapters_path, &answer);
+        net_answer_clear(&answer);
+    }
     return r;
 }
 
 AppReport app_transfer_end(App *a, AppTransfer *t, AppReport r)
 {
     if (r.result == APP_OK && !storage_set_file(a->storage, t->episode, t->path)) r = report(APP_STORAGE, t->feed, storage_error(a->storage));
-    free(t->url); free(t->image);
-    t->url = t->image = NULL;
+    free(t->url); free(t->image); free(t->chapters);
+    t->url = t->image = t->chapters = NULL;
     return r;
 }
 
@@ -314,6 +439,8 @@ static void delete_files(const App *a, const Episode *e)
     episode_path(a, e, path);
     net_forget(path);
     if (e->file) unlink(e->file);
+    chapters_path(a, e->id, path);
+    unlink(path);
 }
 
 bool app_delete_download(App *a, int64_t id)
@@ -325,10 +452,13 @@ bool app_delete_download(App *a, int64_t id)
     return storage_set_file(a->storage, id, NULL);
 }
 
-bool app_listened(App *a, int64_t id, int seconds, int duration, int64_t now)
+bool app_listened(App *a, int64_t id, int seconds, int duration, int heard, int64_t now)
 {
+    Episode e;
+    int64_t feed = 0;
+    if (heard > 0 && storage_episode(a->storage, id, &e)) { feed = e.feed_id; episode_clear(&e); }
     bool over = duration > 60 && seconds >= duration - 30;
-    bool ok = storage_begin(a->storage) && storage_set_position(a->storage, id, seconds, now) && (duration <= 0 || storage_set_duration(a->storage, id, duration))
+    bool ok = storage_begin(a->storage) && storage_set_position(a->storage, id, seconds, now) && (!feed || storage_add_heard(a->storage, feed, (int)(now / 86400), heard)) && (duration <= 0 || storage_set_duration(a->storage, id, duration))
         && (!over || storage_set_played(a->storage, id, true));
     if (ok && storage_commit(a->storage)) return true;
     storage_rollback(a->storage);
@@ -415,17 +545,12 @@ static int feed_count(App *a)
 
 int app_import_opml(App *a, const char *path)
 {
-    FILE *file = fopen(path, "rb");
-    char *data = NULL;
-    long size = -1;
-    if (file && !fseek(file, 0, SEEK_END)) size = ftell(file);
-    if (size > 0 && size <= MAX_OPML) data = malloc((size_t)size);
-    if (data) { rewind(file); size = (long)fread(data, 1, (size_t)size, file); }
-    if (file) fclose(file);
+    size_t size;
+    char *data = whole_file(path, MAX_OPML, &size);
     int added = -1;
     if (data && storage_begin(a->storage)) {
         int before = feed_count(a);
-        bool ok = opml_read(data, (size_t)size, import_one, &(Importing){ .storage = a->storage });
+        bool ok = opml_read(data, size, import_one, &(Importing){ .storage = a->storage });
         if (ok) added = feed_count(a) - before;
         if (!ok) storage_rollback(a->storage);
         else if (!storage_commit(a->storage)) added = -1;

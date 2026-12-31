@@ -23,16 +23,22 @@ static void unsubscribe(Work *w)
 
 static bool stopped(const AppReport *r) { return r->result == APP_NETWORK && r->net == NET_CANCELLED; }
 
+int64_t subscribe_to(const char *address)
+{
+    One one = { .address = address };
+    Work w;
+    work_run(W("Subscribing"), subscribe, &one, &w);
+    if (one.report.result == APP_OK || one.report.result == APP_NOTHING_NEW) return one.report.feed;
+    if (!stopped(&one.report) && !leaving) ui_message(W("Not added"), report_text(&one.report));
+    return 0;
+}
+
 static int64_t add_address(void) // the feed, or 0
 {
     static char address[1024] = "https://";
-    Work w;
-    while (type_text("Address of the podcast's feed", address, sizeof address, TYPE_ADDRESS) && !leaving) {
-        One one = { .address = address };
-        work_run("Subscribing", subscribe, &one, &w);
-        if (one.report.result == APP_OK || one.report.result == APP_NOTHING_NEW) { strcpy(address, "https://"); return one.report.feed; }
-        if (stopped(&one.report)) return 0;
-        ui_message("Not added", report_text(&one.report)); // and back to the keyboard, to correct it
+    while (type_text(W("Address of the podcast's feed"), address, sizeof address, TYPE_ADDRESS) && !leaving) {
+        const int64_t feed = subscribe_to(address);
+        if (feed) { strcpy(address, "https://"); return feed; } // otherwise back to the keyboard, to correct it
     }
     return 0;
 }
@@ -66,14 +72,14 @@ void refresh_all(void)
     char names[400] = "", text[500];
     All all = { .names = names, .size = sizeof names };
     Work w;
-    work_run("Refreshing", refresh_each, &all, &w);
+    work_run(W("Refreshing"), refresh_each, &all, &w);
     if (leaving) return;
     if (all.failed) {
-        snprintf(text, sizeof text, "%d could not be refreshed:%s", all.failed, names);
-        ui_message(all.added ? "Some are new" : "Refreshed", text);
+        snprintf(text, sizeof text, W("Could not be refreshed: %d%s"), all.failed, names);
+        ui_message(all.added ? W("Some are new") : W("Refreshed"), text);
     } else if (!w.cancelled) {
-        snprintf(text, sizeof text, all.added == 1 ? "%d new episode" : all.added ? "%d new episodes" : "Nothing new", all.added);
-        ui_message("Refreshed", text);
+        snprintf(text, sizeof text, W("New episodes: %d"), all.added);
+        ui_message(W("Refreshed"), all.added ? text : W("Nothing new"));
     }
 }
 
@@ -87,18 +93,18 @@ static void import_file(void)
         if (n > 5 && (!strcasecmp(e->d_name + n - 5, ".opml") || !strcasecmp(e->d_name + n - 4, ".xml")) && (names[count] = strdup(e->d_name))) count++;
     }
     if (folder) closedir(folder);
-    if (!count) ui_message("No list found", "Other podcast apps can export your subscriptions as an OPML file. Put it on the SD card, in the folder /3ds/podcast.");
+    if (!count) ui_message(W("No list found"), W("Other podcast apps can export your subscriptions as an OPML file. Put it on the SD card, in the folder /3ds/podcast."));
     else {
-        int at = choose("Which list?", (const char *const *)names, count, 0);
+        int at = choose(W("Which list?"), (const char *const *)names, count, 0);
         if (at >= 0) {
             char path[400], text[100];
             snprintf(path, sizeof path, FOLDER "/%s", names[at]);
             int added = app_import_opml(ui.app, path);
-            if (added < 0) ui_message("Not imported", "This file is not a list of subscriptions.");
+            if (added < 0) ui_message(W("Not imported"), W("This file is not a list of subscriptions."));
             else {
-                snprintf(text, sizeof text, "%d added. Load episodes?", added);
-                if (!added) ui_message("Nothing to add", "You have all of these already.");
-                else if (sure(text, "Later", "Yes, now")) refresh_all();
+                snprintf(text, sizeof text, W("%d added. Load episodes?"), added);
+                if (!added) ui_message(W("Nothing to add"), W("You have all of these already."));
+                else if (sure(text, W("Later"), W("Yes, now"))) refresh_all();
             }
         }
     }
@@ -107,31 +113,36 @@ static void import_file(void)
 
 static int64_t add(void)
 {
-    static const char *const options[] = { "Type an address", "From a file (OPML)" };
-    int picked = choose("Add podcasts", options, 2, 0);
-    if (picked == 0) return add_address();
-    if (picked == 1) import_file();
+    const char *const options[] = { W("Search by name"), W("Type an address"), W("From a file (OPML)") };
+    int picked = choose(W("Add podcasts"), options, 3, 0);
+    if (picked == 0) return find_page();
+    if (picked == 1) return add_address();
+    if (picked == 2) import_file();
     return 0;
 }
 
 static void lists(void)
 {
-    static const char *const options[] = { "New", "Not played", "Started", "Favourites", "History", "Downloaded", "All", "Search" };
+    const char *const options[] = { W("New"), W("Not played"), W("Started"), W("Favourites"), W("History"), W("Downloaded"), W("All"), W("Search") };
     static const EpisodeFilter filters[] = { EPISODES_NEW, EPISODES_UNPLAYED, EPISODES_STARTED, EPISODES_FAVORITE, EPISODES_HISTORY, EPISODES_DOWNLOADED, EPISODES_ALL };
     static char words[100];
-    int picked = choose("Episodes", options, 8, 0);
+    int picked = choose(W("Episodes"), options, 8, 0);
     if (picked < 0) return;
     if (picked < 7) episodes_page(&(EpisodeSource){ .title = options[picked], .filter = filters[picked] });
-    else if (type_text("Words in the title", words, sizeof words, TYPE_WORDS) && *words) episodes_page(&(EpisodeSource){ .title = words, .words = words });
+    else if (type_text(W("Words in the title"), words, sizeof words, TYPE_WORDS) && *words) episodes_page(&(EpisodeSource){ .title = words, .words = words });
 }
 
 static void settings(void)
 {
-    static const char *const sizes[] = { "Small", "Normal", "Large", "Very large" };
+    const char *const sizes[] = { W("Small"), W("Normal"), W("Large"), W("Very large") };
     for (int at = 0; at >= 0 && !leaving; ) {
-        const char *const options[] = { dark ? "Light colours" : "Dark colours", "Size of the show notes", "Save the subscriptions (OPML)",
-            play_next ? "After an episode: play the next" : "After an episode: stop", delete_played ? "Files of what was played: delete" : "Files of what was played: keep" };
-        at = choose("Settings", options, 5, at);
+        const char *const options[] = { dark ? W("Light colours") : W("Dark colours"), W("Size of the show notes"), W("Save the subscriptions (OPML)"),
+            play_next ? W("After an episode: play the next") : W("After an episode: stop"), delete_played ? W("Files of what was played: delete") : W("Files of what was played: keep"), W("Language") };
+        at = choose(W("Settings"), options, 6, at);
+        if (at == 5) {
+            const int picked = choose(W("Language"), (const char *const[]){ "English", "Français", "العربية" }, 3, language);
+            if (picked >= 0) { set_language(picked); storage_set_setting(ui.storage, "language", (const char *const[]){ "0", "1", "2" }[picked]); }
+        }
         if (at == 3) { play_next = !play_next; storage_set_setting(ui.storage, "play_next", play_next ? "1" : "0"); }
         if (at == 4) { delete_played = !delete_played; storage_set_setting(ui.storage, "delete_played", delete_played ? "1" : "0"); }
         if (at == 0) { set_theme(!dark); storage_set_setting(ui.storage, "dark", dark ? "1" : "0"); }
@@ -140,39 +151,45 @@ static void settings(void)
             if (size >= 0) { ui.text_size = size; storage_set_setting(ui.storage, "text_size", (const char *const[]){ "0", "1", "2", "3" }[size]); }
         }
         if (at == 2) {
-            if (app_export_opml(ui.app, FOLDER "/podcasts.opml")) ui_message("Saved", "The list is in /3ds/podcast/podcasts.opml. Any podcast app can read it.");
-            else ui_message("Not saved", "The SD card is full, or cannot be written.");
+            if (app_export_opml(ui.app, FOLDER "/podcasts.opml")) ui_message(W("Saved"), W("The list is in /3ds/podcast/podcasts.opml. Any podcast app can read it."));
+            else ui_message(W("Not saved"), W("The SD card is full, or cannot be written."));
         }
     }
 }
 
 static void feed_menu(const Feed *f)
 {
-    static const char *const options[] = { "Refresh", "About this podcast", "Remove the \"new\" marks", "Unsubscribe" };
+    const char *const options[] = { W("Refresh"), W("About this podcast"), W("Remove the \"new\" marks"), W("Unsubscribe") };
     int picked = choose(f->title ? f->title : f->url, options, 4, 0);
     if (picked == 0) {
         One one = { .feed = f->id };
         Work w;
-        work_run("Refreshing", refresh, &one, &w);
-        if (!leaving && *report_text(&one.report) && !stopped(&one.report)) ui_message("Not refreshed", report_text(&one.report));
+        work_run(W("Refreshing"), refresh, &one, &w);
+        if (!leaving && *report_text(&one.report) && !stopped(&one.report)) ui_message(W("Not refreshed"), report_text(&one.report));
     }
-    if (picked == 1) ui_message(f->title ? f->title : f->url, f->description && *f->description ? f->description : "It does not say anything about itself.");
+    if (picked == 1) ui_message(f->title ? f->title : f->url, f->description && *f->description ? f->description : W("It does not say anything about itself."));
     if (picked == 2) storage_clear_new(ui.storage, f->id);
-    if (picked == 3 && sure("Unsubscribe?", "No, keep it", "Yes, with its episodes")) {
+    if (picked == 3 && sure(W("Unsubscribe?"), W("No, keep it"), W("Yes, with its episodes"))) {
         One one = { .feed = f->id };
         Work w;
         if (playing_feed() == f->id) playing_close();
-        work_run("Unsubscribing", unsubscribe, &one, &w);
-        if (!leaving && one.report.result != APP_OK) ui_message("Not removed", storage_error(ui.storage));
+        work_run(W("Unsubscribing"), unsubscribe, &one, &w);
+        if (!leaving && one.report.result != APP_OK) ui_message(W("Not removed"), storage_error(ui.storage));
     }
 }
 
 static bool more(void) // true: refresh all, which needs the list of this page closed
 {
-    static const char *const options[] = { "Lists of episodes (Y)", "Refresh all (R)", "Settings" };
-    int picked = choose("More", options, 3, 0);
+    const char *const options[] = { W("Lists of episodes (Y)"), W("Refresh all (R)"), W("Statistics"), W("Settings"), W("About this app") };
+    int picked = choose(W("More"), options, 5, 0);
     if (picked == 0) lists();
-    if (picked == 2) settings();
+    if (picked == 2) stats_page();
+    if (picked == 3) settings();
+    if (picked == 4) {
+        char text[700];
+        snprintf(text, sizeof text, W("Version %s. Free and open source, without ads or accounts.\n\nPodcasts come straight from their publishers. Only the search by name asks Apple's podcast directory.\n\ngithub.com/abderrahimlouay/podcast-3ds"), VERSION);
+        ui_message("Podcast 3DS", text);
+    }
     return picked == 1;
 }
 
@@ -183,9 +200,9 @@ static void draw_top(const Feed *f, const Layout *title, bool none)
     if (!f) {
         icon_middle(ICON_DISC_80, TOP_W / 2, 78, t.accent);
         icon_middle(ICON_PLUS, TOP_W / 2, 78, t.on);
-        label(none ? "No podcasts yet" : "Add a podcast", TOP_W / 2, 132, 21, t.ink, true, TEXT_CENTER, 0);
-        label("With the address of its feed,", TOP_W / 2, 164, 15, t.faint, false, TEXT_CENTER, 0);
-        label("or with your list from another app", TOP_W / 2, 184, 15, t.faint, false, TEXT_CENTER, 0);
+        label(none ? W("No podcasts yet") : W("Add a podcast"), TOP_W / 2, 132, 21, t.ink, true, TEXT_CENTER, 0);
+        label(W("Search for it by name,"), TOP_W / 2, 164, 15, t.faint, false, TEXT_CENTER, 0);
+        label(W("or bring your list from another app"), TOP_W / 2, 184, 15, t.faint, false, TEXT_CENTER, 0);
         return;
     }
     char text[60], day[24];
@@ -193,15 +210,15 @@ static void draw_top(const Feed *f, const Layout *title, bool none)
     layout_draw(title, SIDE, 18, 0, 150, t.ink, dark);
     box(SCREEN_H, 146, TOP_W - SCREEN_H, SCREEN_H - 146, t.paper);
     cover_draw(f->image_url, NULL, 0, 0, SCREEN_H);
-    const bool rtl = text_rtl(f->title ? f->title : "");
+    const bool rtl = text_far(f->title ? f->title : "");
     const int align = rtl ? TEXT_RIGHT : TEXT_LEFT, edge = rtl ? SIDE + width : SIDE;
     label(f->author ? f->author : "", edge, 148, 13, t.faint, false, align, width);
     snprintf(text, sizeof text, "%d", f->unplayed);
-    const int w = label_width(text, 30, true), x = rtl ? edge - w - 6 - label_width("not played", 13, false) : SIDE;
+    const int w = label_width(text, 30, true), x = rtl ? edge - w - 6 - label_width(W("not played"), 13, false) : SIDE;
     label(text, x, 168, 30, t.accent, true, TEXT_LEFT, 0);
-    label("not played", x + w + 6, 185, 13, t.ink, false, TEXT_LEFT, 0);
+    label(W("not played"), x + w + 6, 185, 13, t.ink, false, TEXT_LEFT, 0);
     day_text(f->refreshed, day, sizeof day);
-    label(f->refreshed ? day : "Press X to load", edge, 210, 13, t.faint, false, align, width);
+    label(f->refreshed ? day : W("Press X to load"), edge, 210, 13, t.faint, false, align, width);
 }
 
 static bool tab(int at, Icon i, const char *text)
@@ -225,7 +242,7 @@ void feeds_page(void)
         int64_t titled = 0;
         const int room = playing_id() ? TABS - STRIP : TABS;
         covers_forget();
-        if (!storage_feeds(ui.storage, &feeds)) { ui_message("The library cannot be read", storage_error(ui.storage)); return; }
+        if (!storage_feeds(ui.storage, &feeds)) { ui_message(W("The library cannot be read"), storage_error(ui.storage)); return; }
         for (int i = 0; i < feeds.count; i++) if (feeds.items[i].id == selected) list.at = i;
         if (list.at > feeds.count) list.at = feeds.count; // the last row adds one
         if (list.at * ROW < list.scroll) list.scroll = list.at * ROW;
@@ -259,7 +276,7 @@ void feeds_page(void)
                 if (i == feeds.count) {
                     box(6, y + 6, 40, 40, on ? t.accent : t.panel);
                     icon_middle(ICON_PLUS, 26, y + 26, on ? t.on : t.accent);
-                    label("Add a podcast", 58, y + 15, 16, t.ink, on, TEXT_LEFT, 0);
+                    label(W("Add a podcast"), 58, y + 15, 16, t.ink, on, TEXT_LEFT, 0);
                     continue;
                 }
                 const Feed *g = &feeds.items[i];
@@ -267,7 +284,7 @@ void feeds_page(void)
                 snprintf(count, sizeof count, "%d", g->unplayed);
                 cover_draw(g->image_url, NULL, 6, y + 6, 40);
                 const int w = g->unplayed ? label(count, LOW_W - 12, y + 17, 14, t.accent, true, TEXT_RIGHT, 0) + 10 : 0;
-                label(g->title ? g->title : g->url, 58, y + 15, 16, t.ink, on, TEXT_LEFT, LOW_W - 70 - w);
+                title_label(g->title ? g->title : g->url, 58, y + 15, LOW_W - 70 - w, 16, t.ink, on);
             }
             box(0, room, LOW_W, SCREEN_H - room, t.paper);
             if (playing_id()) {
@@ -277,26 +294,30 @@ void feeds_page(void)
                 if (toggle) playing_toggle();
             }
             box(0, TABS, LOW_W, 1, t.line);
-            char part[24] = "Downloads";
+            char part[48];
+            snprintf(part, sizeof part, "%s", W("Downloads"));
             if (downloads_running()) snprintf(part, sizeof part, "%d%%", downloads_part());
-            else if (downloads_waiting()) snprintf(part, sizeof part, "%d waiting", downloads_waiting());
-            tab(0, ICON_PODCASTS, "Podcasts");
-            if (tab(1, ICON_QUEUE, "Queue")) act = QUEUE;
+            else if (downloads_waiting()) snprintf(part, sizeof part, W("%d waiting"), downloads_waiting());
+            tab(0, ICON_PODCASTS, W("Podcasts"));
+            if (tab(1, ICON_QUEUE, W("Queue"))) act = QUEUE;
             if (tab(2, ICON_DOWNLOAD, part)) act = DOWNLOADS;
-            if (tab(3, ICON_MORE, "More")) act = MORE;
+            if (tab(3, ICON_MORE, W("More"))) act = MORE;
             end();
         }
+        bool added = false;
         const Feed *f = list.at < feeds.count ? &feeds.items[list.at] : NULL;
         if (act == OPEN && f) episodes_page(&(EpisodeSource){ .title = f->title ? f->title : f->url, .feed = f->id });
         if (act == MENU && f) feed_menu(f);
-        if (act == ADD) { int64_t id = add(); if (id) selected = id; }
+        if (act == ADD) { int64_t id = add(); if (id) { selected = id; added = true; } }
         if (act == LISTS) lists();
-        if (act == QUEUE) episodes_page(&(EpisodeSource){ .title = "Queue", .queue = true });
+        if (act == QUEUE) episodes_page(&(EpisodeSource){ .title = W("Queue"), .queue = true });
         if (act == DOWNLOADS) downloads_page();
         if (act == PLAYER) player_page();
         if (act == MORE && more()) act = REFRESH;
         if (act == REFRESH) refresh_all();
         feed_list_free(&feeds);
+        Feed new;
+        if (added && storage_feed(ui.storage, selected, &new)) { episodes_page(&(EpisodeSource){ .title = new.title ? new.title : new.url, .feed = new.id }); feed_clear(&new); }
         if (act == QUIT) break;
     }
     layout_free(&title);

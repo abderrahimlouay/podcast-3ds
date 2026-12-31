@@ -56,6 +56,15 @@ bool storage_download_failed(Storage *storage, int64_t episode, int error); // n
 int64_t storage_download_next(Storage *storage); // the first without an error; 0: none
 int storage_download_error(Storage *storage, int64_t episode); // 0: it waits. -1: not in the list
 
+// ---- Statistics: how long they really listened, by day (days since 1970) and subscription ----
+typedef struct { int64_t feed, seconds; char *title; } Heard; // feed 0: subscriptions that were removed; title NULL
+typedef struct { Heard *items; int count; } HeardList;
+bool storage_add_heard(Storage *storage, int64_t feed, int day, int seconds);
+int64_t storage_heard(Storage *storage, int from_day, int to_day); // seconds
+bool storage_heard_feeds(Storage *storage, HeardList *list); // the most first
+void heard_list_free(HeardList *list);
+int storage_played_count(Storage *storage); // episodes
+
 // ---- Settings ----
 char *storage_setting(Storage *storage, const char *name); // the caller frees it; NULL when never set
 bool storage_set_setting(Storage *storage, const char *name, const char *value);

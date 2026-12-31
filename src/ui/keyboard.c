@@ -163,6 +163,8 @@ bool type_text(const char *hint, char *text, size_t size, TypeKind kind)
     snprintf(e.text, size, "%s", text);
     e.length = e.at = strlen(e.text);
     lines_make(&e);
+    const bool turned = mirror;
+    mirror = false; // it has its own order
     int done = 0; // 1 keeps the text, -1 throws it away
     awake = 3;
     while (!done && tick()) {
@@ -208,7 +210,7 @@ bool type_text(const char *hint, char *text, size_t size, TypeKind kind)
             }
             int y5 = ROW(5);
             const int H = SCREEN_H - 2 - y5;
-            if (key(1, y5, 50, H, "Cancel", 13, t.line, t.ink)) done = -1;
+            if (key(1, y5, 50, H, W("Cancel"), 13, t.line, t.ink)) done = -1;
             if (address) {
                 if (key(53, y5, 40, H, layer == NUMBER_KEYS ? "abc" : "#%+", 14, t.line, t.ink)) layer = layer == NUMBER_KEYS ? language : NUMBER_KEYS;
                 if (key(95, y5, 82, H, "https://", 13, t.panel, t.ink)) typed = "https://";
@@ -232,6 +234,7 @@ bool type_text(const char *hint, char *text, size_t size, TypeKind kind)
         else { insert(&e, typed); if (layer == CAPITAL_KEYS) layer = language; }
         awake = 3;
     }
+    mirror = turned;
     if (done > 0) snprintf(text, size, "%s", e.text);
     if (!address) last = language;
     lines_free(&e);

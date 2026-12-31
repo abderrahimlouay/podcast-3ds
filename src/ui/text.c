@@ -363,7 +363,7 @@ static void paragraph(Layout *l, const Page *page, Chars *t, int width, int px)
 
 Layout layout_make(const Page *page, int width, int px)
 {
-    Layout l = {0};
+    Layout l = {.room = width};
     Chars t = {0};
     bool pending = false; // something on this line that is not a character
     for (int i = 0; i < page->count; i++) {
@@ -409,7 +409,7 @@ static uint32_t readable(uint32_t rgb, bool dark) // the colours of show notes w
     }
     return (r > 255 ? 255 : r) << 16 | (g > 255 ? 255 : g) << 8 | (b > 255 ? 255 : b);
 }
-void layout_draw(const Layout *l, int x, int y, int top, int bottom, uint32_t ink, bool dark)
+static void draw(const Layout *l, int x, int y, int top, int bottom, uint32_t ink, bool dark)
 {
     for (int i = 0; i < l->mark_count; i++) {
         Mark *m = &l->marks[i];
@@ -424,18 +424,21 @@ void layout_draw(const Layout *l, int x, int y, int top, int bottom, uint32_t in
     }
 }
 
+void layout_draw(const Layout *l, int x, int y, int top, int bottom, uint32_t ink, bool dark) { draw(l, flip(x, l->room), y, top, bottom, ink, dark); }
+
 // ---- interface text ----
+enum { LABEL = 176 }; // bytes
 // The same labels are drawn frame after frame, so the last ones are kept ready.
-typedef struct { char text[96]; int px, bold, max; Layout layout; uint32_t used; } Kept;
+typedef struct { char text[LABEL]; int px, bold, max; Layout layout; uint32_t used; } Kept;
 #define KEEP 160
 static Kept kept[KEEP];
 static uint32_t clock_now;
 
 static Kept *keep(const char *text, int px, bool bold, int max)
 {
-    char cut[100];
+    char cut[LABEL + 4];
     size_t n = strlen(text);
-    if (n > 95) { n = 95; while (n && ((uint8_t)text[n] >> 6) == 2) n--; }
+    if (n > LABEL - 1) { n = LABEL - 1; while (n && ((uint8_t)text[n] >> 6) == 2) n--; }
     memcpy(cut, text, n);
     cut[n] = 0;
     Kept *k = NULL, *oldest = kept;
@@ -467,10 +470,11 @@ static Kept *keep(const char *text, int px, bool bold, int max)
 int label(const char *text, int x, int y, int px, uint32_t color, bool bold, int align, int max)
 {
     Kept *k = keep(text, px, bold, max);
+    if (mirror) { x = screen_w - x; align = align == TEXT_CENTER ? align : align == TEXT_LEFT ? TEXT_RIGHT : TEXT_LEFT; }
     int w = k->layout.width, left = align == TEXT_CENTER ? x - w / 2 : align == TEXT_RIGHT ? x - w : x;
     // Arabic is drawn larger, on a taller line: keep its middle where Latin letters have theirs.
     y -= (k->layout.height - keep("A", px, bold, 0)->layout.height) / 2;
-    layout_draw(&k->layout, left - (4000 - w) / 2, y, -100, 1000, color, false);
+    draw(&k->layout, left - (4000 - w) / 2, y, -100, 1000, color, false);
     return w;
 }
 bool text_rtl(const char *text) // as its first letter
@@ -488,5 +492,5 @@ int label_width(const char *text, int px, bool bold) { return keep(text, px, bol
 void label_middle(const char *text, int x, int y, int px, uint32_t color, bool bold)
 {
     Kept *k = keep(text, px, bold, 0);
-    layout_draw(&k->layout, x - 2000, y - k->layout.height / 2, -100, 1000, color, false);
+    draw(&k->layout, flip(x, 0) - 2000, y - k->layout.height / 2, -100, 1000, color, false);
 }

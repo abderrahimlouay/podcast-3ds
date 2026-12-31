@@ -36,3 +36,10 @@ void episode_list_free(EpisodeList *list)
     free(list->items);
     *list = (EpisodeList){ 0 };
 }
+
+void chapter_list_free(ChapterList *list)
+{
+    for (int i = 0; i < list->count; i++) free(list->items[i].title);
+    free(list->items);
+    *list = (ChapterList){ 0 };
+}

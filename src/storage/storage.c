@@ -22,6 +22,7 @@ static const char *const migrations[] = {
     "CREATE TABLE queue (episode_id INTEGER PRIMARY KEY REFERENCES episode ON DELETE CASCADE, place INTEGER NOT NULL);"
     "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
     "CREATE TABLE download (episode_id INTEGER PRIMARY KEY REFERENCES episode ON DELETE CASCADE, place INTEGER NOT NULL, error INTEGER NOT NULL DEFAULT 0);",
+    "CREATE TABLE heard (day INTEGER NOT NULL, feed_id INTEGER NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (day, feed_id)) WITHOUT ROWID;", // feed_id 0: removed ones
 };
 enum { VERSION = sizeof migrations / sizeof *migrations };
 
@@ -137,7 +138,12 @@ bool storage_move_feed(Storage *s, int64_t feed, const char *url)
     return url && *url && run(s, "UPDATE feed SET url = ? WHERE id = ?", "tl", url, feed);
 }
 
-bool storage_remove_feed(Storage *s, int64_t feed) { return run(s, "DELETE FROM feed WHERE id = ?", "l", feed); }
+bool storage_remove_feed(Storage *s, int64_t feed) // the time they listened to it stays, without a name: its number can be given to another one
+{
+    return run(s, "INSERT INTO heard (day, feed_id, seconds) SELECT day, 0, seconds FROM heard WHERE feed_id = ?"
+            " ON CONFLICT (day, feed_id) DO UPDATE SET seconds = seconds + excluded.seconds", "l", feed)
+        && run(s, "DELETE FROM heard WHERE feed_id = ?", "l", feed) && run(s, "DELETE FROM feed WHERE id = ?", "l", feed);
+}
 
 #define FEED "SELECT id, url, title, author, description, link, language, image_url, etag, modified, refreshed," \
     " (SELECT count(*) FROM episode WHERE feed_id = feed.id AND played = 0) FROM feed "
@@ -310,6 +316,37 @@ bool storage_download_remove(Storage *s, int64_t id) { return run(s, "DELETE FRO
 bool storage_download_failed(Storage *s, int64_t id, int error) { return run(s, "UPDATE download SET error = ? WHERE episode_id = ?", "il", error, id); }
 int64_t storage_download_next(Storage *s) { return number(s, 0, "SELECT episode_id FROM download WHERE error = 0 ORDER BY place LIMIT 1", ""); }
 int storage_download_error(Storage *s, int64_t id) { return (int)number(s, -1, "SELECT error FROM download WHERE episode_id = ?", "l", id); }
+
+// ---- Statistics ----
+
+bool storage_add_heard(Storage *s, int64_t feed, int day, int seconds)
+{
+    return run(s, "INSERT INTO heard (day, feed_id, seconds) VALUES (?, ?, ?) ON CONFLICT (day, feed_id) DO UPDATE SET seconds = seconds + excluded.seconds", "ili", day, feed, seconds);
+}
+int64_t storage_heard(Storage *s, int from, int to) { return number(s, 0, "SELECT ifnull(sum(seconds), 0) FROM heard WHERE day BETWEEN ? AND ?", "ii", from, to); }
+int storage_played_count(Storage *s) { return (int)number(s, 0, "SELECT count(*) FROM episode WHERE played = 1 AND last_played > 0", ""); }
+bool storage_heard_feeds(Storage *s, HeardList *list)
+{
+    *list = (HeardList){ 0 };
+    sqlite3_stmt *q = query(s, "SELECT feed_id, sum(seconds) AS n, (SELECT ifnull(title, url) FROM feed WHERE id = feed_id) FROM heard GROUP BY feed_id ORDER BY n DESC", "");
+    if (!q) return false;
+    int result;
+    while ((result = sqlite3_step(q)) == SQLITE_ROW) {
+        Heard *items = room(list->items, list->count, sizeof *items);
+        if (!items) break;
+        list->items = items;
+        items[list->count++] = (Heard){ sqlite3_column_int64(q, 0), sqlite3_column_int64(q, 1), column(q, 2) };
+    }
+    sqlite3_finalize(q);
+    if (result != SQLITE_DONE) heard_list_free(list);
+    return result == SQLITE_DONE;
+}
+void heard_list_free(HeardList *list)
+{
+    for (int i = 0; i < list->count; i++) free(list->items[i].title);
+    free(list->items);
+    *list = (HeardList){ 0 };
+}
 
 // ---- Settings ----
 

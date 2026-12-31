@@ -8,9 +8,11 @@
 
 enum { SAVE_EVERY = 30 }; // seconds; more often would only wear the SD card
 
-static struct { int64_t id, feed; char title[200], podcast[100]; int position, saved, length; bool sounding, loading; int restarts, changes; int64_t need; Stream *stream; } now; // loading: it begins when `need` bytes have arrived
+static struct { int64_t id, feed; char title[200], podcast[100]; int position, saved, length; bool sounding, loading; int restarts, changes; int64_t need; Stream *stream; ChapterList chapters; bool chapters_known; double heard; } now; // loading: it begins when `need` bytes have arrived
 bool library_busy, play_next = true, delete_played;
 static int speed = 100; // percent
+static double sleep_left; // seconds until it stops; 0: it does not
+static bool sleep_end;    // or with the episode
 
 int playing_speed(void) { return speed; }
 void playing_set_speed(int percent)
@@ -41,10 +43,10 @@ static void save(void)
 {
     if (!now.id || !player_is_open()) return;
     now.position = (int)player_position();
-    if (now.position == now.saved) return;
+    if (now.position == now.saved && now.heard < 1) return;
     platform_doing("saving the place");
     health(now.sounding ? "playing" : "paused");
-    if (app_listened(ui.app, now.id, now.position, (int)(player_duration() + .5), time(NULL))) now.saved = now.position;
+    if (app_listened(ui.app, now.id, now.position, (int)(player_duration() + .5), (int)now.heard, time(NULL))) { now.saved = now.position; now.heard -= (int)now.heard; }
     platform_doing("in a page");
 }
 
@@ -70,6 +72,7 @@ void playing_close(void)
     player_close();
     if (open) health("closed");
     stream_release(now.stream);
+    chapter_list_free(&now.chapters);
     memset(&now, 0, sizeof now);
 }
 
@@ -109,10 +112,58 @@ static void remember(void)
 
 static void cannot(PlayerResult r)
 {
-    ui_message("It cannot be played", r == PLAYER_NO_FILE ? "Its file is not on the SD card any more. Please download it again."
-        : r == PLAYER_UNKNOWN ? "MP3, AAC (.m4a) and Opus can be played, and this file is something else, or damaged."
-        : r == PLAYER_NO_SOUND ? "The console's sound file is missing: /3ds/dspfirm.cdc. The program DSP1 makes it, once."
-        : "There is not enough memory.");
+    ui_message(W("It cannot be played"), r == PLAYER_NO_FILE ? W("Its file is not on the SD card any more. Please download it again.")
+        : r == PLAYER_UNKNOWN ? W("MP3, AAC (.m4a) and Opus can be played, and this file is something else, or damaged.")
+        : r == PLAYER_NO_SOUND ? W("The console's sound file is missing: /3ds/dspfirm.cdc. The program DSP1 makes it, once.")
+        : W("There is not enough memory."));
+}
+
+// ---- chapters ----
+
+static void look_for_chapters(void)
+{
+    chapter_list_free(&now.chapters);
+    app_chapters(ui.app, now.id, now.stream, &now.chapters);
+    now.chapters_known = true;
+    awake = 3;
+}
+
+const ChapterList *playing_chapters(void)
+{
+    if (now.id && !now.chapters_known && !library_busy) look_for_chapters();
+    return &now.chapters;
+}
+int playing_chapter(void)
+{
+    const int at = playing_position();
+    int in = -1;
+    for (int i = 0; i < now.chapters.count && now.chapters.items[i].start <= at; i++) in = i;
+    return in;
+}
+
+// ---- the time to sleep ----
+
+void playing_set_sleep(int minutes)
+{
+    sleep_end = minutes == SLEEP_END;
+    sleep_left = minutes > 0 ? minutes * 60 : 0;
+    awake = 3;
+}
+int playing_sleep(void) { return sleep_end ? SLEEP_END : (int)(sleep_left + .99); }
+
+static bool time_passes(void) // true: they sleep now
+{
+    static u64 before;
+    const u64 time = osGetTime();
+    const double passed = time - before < 2000 ? (time - before) / 1000. : 0; // longer: the HOME menu was open
+    before = time;
+    if (!now.sounding || player_waiting() || player_ended()) return false;
+    now.heard += passed;
+    if (sleep_left <= 0) return false;
+    sleep_left -= passed;
+    if (sleep_left > 0) return false;
+    sleep_left = 0;
+    return true;
 }
 
 // ---- while it arrives ----
@@ -138,7 +189,7 @@ static void loading_step(void)
             char text[240];
             now.loading = false;
             downloads_text(now.id, error, text, sizeof text);
-            ui_message("It cannot be loaded", text);
+            ui_message(W("It cannot be loaded"), text);
             return;
         }
     }
@@ -157,9 +208,11 @@ static void loading_step(void)
     stream_release(now.stream);
     now.stream = stream_hold(s);
     now.restarts = stream_restarts(s);
+    now.chapters_known = false; // they may have arrived
     remember();
     sound(true);
     health("streams");
+    now.changes = downloads_changes();
 }
 
 bool playing_loads(void) { return now.loading || (now.sounding && player_waiting()); }
@@ -203,10 +256,12 @@ static void over(void)
     const int64_t id = now.id;
     platform_awake(true); // or the console would fall asleep between two episodes when its lid is closed
     save();
+    const bool stay = sleep_end;
+    sleep_end = false;
     if (delete_played) playing_close(); // its file goes
     int64_t next = app_finished(ui.app, id, delete_played);
     if (now.sounding) sound(false);
-    for (int tries = 0; play_next && next && tries < 20; tries++) {
+    for (int tries = 0; play_next && !stay && next && tries < 20; tries++) {
         if (open_it(next, true)) break;
         storage_queue_remove(ui.storage, next); // its file is gone, or cannot be played
         next = app_finished(ui.app, id, false);
@@ -246,6 +301,12 @@ void playing_step(void) // from tick, on every page
     static u64 drawn;
     if (playing_loads() && !closed && !awake && osGetTime() - drawn > 700) { drawn = osGetTime(); awake = 1; }
     if (now.loading && !library_busy) loading_step();
+    if (time_passes()) { sound(false); if (!library_busy) save(); }
+    static int64_t finished;
+    if (finished != downloads_finished() && !library_busy) { // it may have brought a file with chapters
+        finished = downloads_finished();
+        if (finished == now.id && !now.chapters.count) now.chapters_known = false;
+    }
     if (!now.sounding) return;
     if (now.stream && stream_restarts(now.stream) != now.restarts) { // the publisher changed the file meanwhile: begin again at this place
         now.position = (int)player_position();
@@ -267,7 +328,7 @@ void playing_step(void) // from tick, on every page
             sound(false);
             save();
             downloads_text(now.id, error, text, sizeof text);
-            ui_message("The rest cannot be loaded", text);
+            ui_message(W("The rest cannot be loaded"), text);
             return;
         }
     }

@@ -8,11 +8,18 @@
 
 enum { TOP_W = 400, LOW_W = 320, SCREEN_H = 240 };
 
+// ---- words.c ----
+typedef enum { SPEAK_ENGLISH, SPEAK_FRENCH, SPEAK_ARABIC } Language;
+extern Language language;
+extern bool mirror; // Arabic: everything that is drawn or touched has its left at the right. Off for what stays, such as the line of time
+const char *W(const char *english) __attribute__((format_arg(1))); // in their language
+void set_language(Language language);
+
 // ---- text.c ----
 enum { TEXT_LEFT, TEXT_CENTER, TEXT_RIGHT };
 typedef struct { uint16_t glyph; uint8_t face, look, px; int16_t x; int y; int16_t advance; bool rtl; int at; uint32_t color; } Glyph; // color: 0xRRGGBB or NO_COLOR; at: the byte in its run
 typedef struct { int kind, x, y, width, height; uint32_t color; } Mark; // lines
-typedef struct { Glyph *glyphs; int glyph_count, glyph_cap; Mark *marks; int mark_count, mark_cap; int width, height; } Layout;
+typedef struct { Glyph *glyphs; int glyph_count, glyph_cap; Mark *marks; int mark_count, mark_cap; int width, height, room; } Layout; // room: the width it was made for
 bool text_start(void);
 void text_stop(void);
 void text_frame(void);   // before drawing each frame, when the GPU is idle
@@ -24,6 +31,7 @@ void layout_draw(const Layout *layout, int x, int y, int top, int bottom, uint32
 int label(const char *text, int x, int y, int px, uint32_t color, bool bold, int align, int max_width);
 int label_width(const char *text, int px, bool bold);
 bool text_rtl(const char *text);
+static inline bool text_far(const char *text) { return text_rtl(text) != mirror; } // it begins at the end of its room
 void label_middle(const char *text, int x, int y, int px, uint32_t color, bool bold); // around this point
 
 // ---- icons.c ----
@@ -39,6 +47,8 @@ static inline int texel(int x, int y, int width) // where the console keeps this
 }
 
 // ---- screen.c ----
+extern int screen_w; // of the one that is drawn
+static inline int flip(int x, int w) { return mirror ? screen_w - x - w : x; }
 typedef struct { uint32_t paper, panel, line, ink, faint, accent, on; } Theme; // on: what is written on the accent
 extern Theme t;
 extern bool dark;
@@ -99,6 +109,11 @@ void playing_step(void);
 bool playing_start(int64_t episode); // or goes on
 void playing_toggle(void);
 void playing_seek(double seconds);
+const ChapterList *playing_chapters(void);
+int playing_chapter(void);   // the one it is in, or -1
+enum { SLEEP_OFF = 0, SLEEP_END = -1 };
+void playing_set_sleep(int minutes); // stops after so many, or with the episode
+int playing_sleep(void);     // seconds left, or one of these
 void playing_close(void); // before its file is deleted
 bool playing_sounds(void);  // or will, as soon as enough has arrived
 bool playing_loads(void);   // it waits for the network
@@ -144,6 +159,9 @@ void player_page(void);
 typedef struct { App *app; Storage *storage; int text_size; } Ui;
 extern Ui ui;
 void feeds_page(void);
+int64_t subscribe_to(const char *address); // the feed, or 0 after telling them why
+int64_t find_page(void); // the feed they chose, or 0
+void stats_page(void);
 typedef struct { const char *title; int64_t feed; EpisodeFilter filter; const char *words; bool queue; } EpisodeSource; // words: a search
 void episodes_page(const EpisodeSource *source);
 void notes_page(int64_t episode, bool from_player); // from_player: going to the player is going back

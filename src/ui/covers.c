@@ -84,7 +84,7 @@ bool cover_draw(const char *url, const char *otherwise, int x, int y, int size)
         if (covers[at].state == READY) {
             const Tex3DS_SubTexture whole = { points, points, 0, 1, part, 1 - part };
             const float scale = (float)size / points;
-            C2D_DrawImageAt((C2D_Image){ &covers[at].texture, &whole }, x, y, 0, NULL, scale, scale);
+            C2D_DrawImageAt((C2D_Image){ &covers[at].texture, &whole }, flip(x, size), y, 0, NULL, scale, scale);
             return true;
         }
         if (covers[at].state == MISSING || osGetTime() - covers[at].failed > AGAIN) downloads_want_picture(either[i]);

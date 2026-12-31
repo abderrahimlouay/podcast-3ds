@@ -28,9 +28,11 @@ void icon(Icon i, int x, int y, uint32_t c)
 {
     const float px = places[i].x, py = places[i].y;
     const int n = places[i].size;
-    const Tex3DS_SubTexture part = { n, n, px / ICONS_W, 1 - py / ICONS_H, (px + n) / ICONS_W, 1 - (py + n) / ICONS_H };
+    const float left = px / ICONS_W, right = (px + n) / ICONS_W;
+    const bool turned = mirror && (i == ICON_BACK || i == ICON_QUEUE);
+    const Tex3DS_SubTexture part = { n, n, turned ? right : left, 1 - py / ICONS_H, turned ? left : right, 1 - (py + n) / ICONS_H };
     C2D_ImageTint tint;
     C2D_PlainImageTint(&tint, C2D_Color32(c >> 16, c >> 8 & 255, c & 255, 255), 1);
-    C2D_DrawImageAt((C2D_Image){ &texture, &part }, x, y, 0, &tint, 1, 1);
+    C2D_DrawImageAt((C2D_Image){ &texture, &part }, flip(x, n), y, 0, &tint, 1, 1);
 }
 void icon_middle(Icon i, int x, int y, uint32_t color) { icon(i, x - places[i].size / 2, y - places[i].size / 2, color); }

@@ -26,11 +26,19 @@ static int setting(const char *name, int otherwise)
     return number;
 }
 
+static Language system_language(void)
+{
+    u8 of = CFG_LANGUAGE_EN;
+    if (R_SUCCEEDED(cfguInit())) { CFGU_GetSystemLanguage(&of); cfguExit(); }
+    return of == CFG_LANGUAGE_FR ? SPEAK_FRENCH : SPEAK_ENGLISH;
+}
+
 void ui_run(App *app)
 {
     ui = (Ui){ .app = app, .storage = app_storage(app) };
     ui.text_size = setting("text_size", 1) & 3;
     set_theme(setting("dark", 0));
+    set_language(setting("language", system_language()) % 3u);
     playing_restore();
     play_next = setting("play_next", 1);
     delete_played = setting("delete_played", 0);

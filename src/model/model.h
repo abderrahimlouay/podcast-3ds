@@ -45,4 +45,8 @@ typedef struct { Episode *items; int count; } EpisodeList;
 void feed_list_free(FeedList *list);
 void episode_list_free(EpisodeList *list);
 
+typedef struct { int start; char *title; } Chapter; // start: seconds
+typedef struct { Chapter *items; int count; } ChapterList; // the earliest first
+void chapter_list_free(ChapterList *list);
+
 void text_set(char **field, const char *value); // replaces a string by a copy; "" and NULL become NULL

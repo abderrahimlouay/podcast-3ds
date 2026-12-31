@@ -1,6 +1,8 @@
 // Tests of the modules that need no console. Prints what is wrong and how many checks ran.
 #include "../src/parser/dates.h"
 #include "../src/parser/feed_parser.h"
+#include "../src/parser/chapters.h"
+#include "../src/parser/json.h"
 #include "../src/parser/opml.h"
 #include "../src/storage/storage.h"
 #include <stdio.h>
@@ -231,6 +233,13 @@ static void test_storage(const char *path)
     storage_rollback(s);
     CHECK(count(s, one, EPISODES_ALL) == 2 && queue_is(s, "ab"));
 
+    // How long they listened
+    HeardList heard;
+    CHECK(storage_add_heard(s, one, 100, 60) && storage_add_heard(s, one, 100, 30) && storage_add_heard(s, two, 101, 500));
+    CHECK(storage_heard(s, 100, 100) == 90 && storage_heard(s, 0, 200) == 590 && storage_heard(s, 102, 200) == 0);
+    CHECK(storage_heard_feeds(s, &heard) && heard.count == 2 && heard.items[0].feed == two && heard.items[1].seconds == 90 && heard.items[1].title);
+    heard_list_free(&heard);
+
     // Settings and everything else are there after closing.
     CHECK(storage_set_setting(s, "speed", "1.0") && storage_set_setting(s, "speed", "1.5"));
     storage_close(s);
@@ -239,6 +248,8 @@ static void test_storage(const char *path)
     CHECK(s && same(speed, "1.5") && !missing && queue_is(s, "ab"));
     free(speed);
     CHECK(storage_remove_feed(s, one) && queue_is(s, "") && count(s, 0, EPISODES_ALL) == 1);
+    CHECK(storage_heard(s, 100, 100) == 90 && storage_heard_feeds(s, &heard) && heard.count == 2 && heard.items[1].feed == 0 && !heard.items[1].title);
+    heard_list_free(&heard);
 
     // OPML there and back
     text_set(&feeds.items[0].title, "Q&A \"<\xD8\xA8>\"");
@@ -266,10 +277,93 @@ static void test_storage(const char *path)
     unlink(path);
 }
 
+// ---- JSON and chapters ----
+
+static void write_down(void *user, const char *path, const char *text)
+{
+    char *out = user;
+    snprintf(out + strlen(out), 1000 - strlen(out), "%s=%s;", path, text);
+}
+
+static void test_json(void)
+{
+    char out[1000] = "";
+    const char *good = " {\"a\": [1, -2.5e3, {\"b\":\"x\\\"\\n\\u0628\\ud83d\\ude00\\/\"}], \"c\":{}, \"d\" : null , \"e\":[]} ";
+    CHECK(json_read(good, strlen(good), write_down, out));
+    CHECK(same(out, "=;a=;a.0=1;a.1=-2.5e3;a.2=;a.2.b=x\"\n\xD8\xA8\xF0\x9F\x98\x80/;c=;d=null;e=;"));
+    for (size_t n = 0; n < strlen(good) - 1; n++) { // cut anywhere: no harm
+        char *part = malloc(n + 1);
+        memcpy(part, good, n);
+        *out = 0;
+        CHECK(!json_read(part, n, write_down, out));
+        free(part);
+    }
+    static const char *const bad[] = { "", "{", "[1,]", "{\"a\"}", "[1 2]", "\"\\u12\"", "[]]", "<html>" };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) CHECK(!json_read(bad[i], strlen(bad[i]), write_down, out));
+    char deep[200];
+    memset(deep, '[', sizeof deep);
+    CHECK(!json_read(deep, sizeof deep, write_down, out));
+}
+
+static bool chapters_are(const ChapterList *l, const char *expected)
+{
+    char out[1000] = "";
+    for (int i = 0; i < l->count; i++) snprintf(out + strlen(out), sizeof out - strlen(out), "%d %s;", l->items[i].start, l->items[i].title);
+    if (!strcmp(out, expected)) return true;
+    printf("chapters: %s\n", out);
+    return false;
+}
+
+typedef struct { const char *data; size_t size; } Bytes;
+static size_t read_bytes(void *user, int64_t at, void *out, size_t size)
+{
+    const Bytes *b = user;
+    if (at < 0 || at >= (int64_t)b->size) return 0;
+    if (size > b->size - (size_t)at) size = b->size - (size_t)at;
+    memcpy(out, b->data + at, size);
+    return size;
+}
+
+static void test_chapters(void)
+{
+    ChapterList l;
+    const char *json = "{\"version\":\"1.2.0\",\"chapters\":[{\"startTime\":90.5,\"title\":\"Two\"},{\"title\":\"One\",\"startTime\":0},{\"startTime\":100,\"toc\":false}]}";
+    chapters_from_json(json, strlen(json), &l);
+    CHECK(chapters_are(&l, "0 One;90 Two;"));
+    chapter_list_free(&l);
+    chapters_from_text("Hello at 12:30 we met\n00:00 Start\n(12:05) - Middle: part\n\xE2\x80\xA2 1:02:03 | End\n11:00 back in time\nCall 0555:12\n", &l);
+    CHECK(chapters_are(&l, "0 Start;725 Middle: part;3723 End;"));
+    chapter_list_free(&l);
+    chapters_from_text("\xD9\x85\xD9\x82\xD8\xAF\xD9\x85\xD8\xA9 \xE2\x80\x93 \xD9\xA0\xD9\xA0:\xD9\xA1\xD9\xA5\nB 2:00\nC (3:00)", &l); // Arabic digits, the time last
+    CHECK(chapters_are(&l, "15 \xD9\x85\xD9\x82\xD8\xAF\xD9\x85\xD8\xA9;120 B;180 C;"));
+    chapter_list_free(&l);
+    chapters_from_text("At 10:00 and\n12:00 two\n13:00 three", &l);
+    CHECK(l.count == 0);
+    // ID3 2.3: a frame that is passed over, a chapter in UTF-16, one in Latin
+    static const char id3[] = "ID3\3\0\0\0\0\1\x20" "TIT2\0\0\0\3\0\0\0hi"
+        "CHAP\0\0\0\x27\0\0" "c2\0" "\0\1\x86\xA0\0\2\0\0\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF" "TIT2\0\0\0\7\0\0\1\xFF\xFE\x28\x06\x41\0" "XX\0"
+        "CHAP\0\0\0\x20\0\0" "c1\0" "\0\0\0\0\0\2\0\0\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF" "TIT2\0\0\0\3\0\0\0\xE9t" "\0\0\0\0\0\0\0\0\0\0\0\0";
+    Bytes file = { id3, sizeof id3 - 1 };
+    chapters_from_audio(read_bytes, &file, (int64_t)file.size, &l);
+    CHECK(chapters_are(&l, "0 \xC3\xA9t;100 \xD8\xA8" "A;"));
+    chapter_list_free(&l);
+    for (file.size = 0; file.size < sizeof id3 - 1; file.size++) { // cut anywhere: no harm
+        char *part = malloc(file.size + 1);
+        memcpy(part, id3, file.size);
+        Bytes cut = { part, file.size };
+        chapters_from_audio(read_bytes, &cut, (int64_t)cut.size, &l);
+        CHECK(l.count <= 2);
+        chapter_list_free(&l);
+        free(part);
+    }
+}
+
 int main(int argc, char **argv)
 {
     test_dates();
     test_feeds();
+    test_json();
+    test_chapters();
     test_storage(argc > 1 ? argv[1] : "core_test.db");
     printf("core: %d checks, %d wrong\n", checks, wrong);
     return wrong != 0;

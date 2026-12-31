@@ -73,7 +73,27 @@ int main(int argc, char **argv)
         episode_clear(&e);
     } else if (!strcmp(command, "download") && value) { AppReport r = app_download(app, atoll(value), watch); result = show(&r, "download"); }
     else if (!strcmp(command, "delete") && value) result = !app_delete_download(app, atoll(value));
-    else if (!strcmp(command, "listened") && argc > 5) result = !app_listened(app, atoll(value), atoi(argv[4]), atoi(argv[5]), time(NULL));
+    else if (!strcmp(command, "listened") && argc > 5) result = !app_listened(app, atoll(value), atoi(argv[4]), atoi(argv[5]), argc > 6 ? atoi(argv[6]) : 0, time(NULL));
+    else if (!strcmp(command, "heard")) {
+        HeardList list;
+        const int today = (int)(time(NULL) / 86400);
+        storage_heard_feeds(app_storage(app), &list);
+        printf("%lld today\n", (long long)storage_heard(app_storage(app), today, today));
+        for (int i = 0; i < list.count; i++) printf("%lld\t%s\n", (long long)list.items[i].seconds, list.items[i].title ? list.items[i].title : "-");
+        heard_list_free(&list);
+    } else if (!strcmp(command, "chapters") && value) {
+        ChapterList list;
+        app_chapters(app, atoll(value), NULL, &list);
+        for (int i = 0; i < list.count; i++) printf("%d\t%s\n", list.items[i].start, list.items[i].title);
+        chapter_list_free(&list);
+    } else if (!strcmp(command, "search") && value) {
+        FoundList list;
+        if (getenv("DIRECTORY")) app_directory = getenv("DIRECTORY");
+        AppReport r = app_search(app, value, watch, &list);
+        result = show(&r, "search");
+        for (int i = 0; i < list.count; i++) printf("%s\t%s\t%d\t%s\t%s\n", list.items[i].title, list.items[i].author ? list.items[i].author : "", list.items[i].episodes, list.items[i].url, list.items[i].image ? list.items[i].image : "");
+        found_list_free(&list);
+    }
     else if (!strcmp(command, "picture") && value) {
         char path[512];
         Net *net = app_new_net(app);
@@ -93,7 +113,7 @@ int main(int argc, char **argv)
     else if (!strcmp(command, "export") && value) result = !app_export_opml(app, value);
     else {
         puts("podcast FOLDER add ADDRESS | feeds | refresh | episodes [FEED] | notes EPISODE | download EPISODE\n"
-             "               delete EPISODE | listened EPISODE SECONDS DURATION | remove FEED |\n"
+             "               delete EPISODE | listened EPISODE SECONDS DURATION [HEARD] | heard | chapters EPISODE | search WORDS | remove FEED |\n"
              "               enqueue EPISODE | queue | finished EPISODE [delete] | picture ADDRESS | import FILE.opml | export FILE.opml");
         result = 2;
     }
