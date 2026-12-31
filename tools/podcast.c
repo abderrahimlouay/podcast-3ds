@@ -74,7 +74,14 @@ int main(int argc, char **argv)
     } else if (!strcmp(command, "download") && value) { AppReport r = app_download(app, atoll(value), watch); result = show(&r, "download"); }
     else if (!strcmp(command, "delete") && value) result = !app_delete_download(app, atoll(value));
     else if (!strcmp(command, "listened") && argc > 5) result = !app_listened(app, atoll(value), atoi(argv[4]), atoi(argv[5]), time(NULL));
-    else if (!strcmp(command, "enqueue") && value) result = !storage_queue_add(app_storage(app), atoll(value), QUEUE_LAST);
+    else if (!strcmp(command, "picture") && value) {
+        char path[512];
+        Net *net = app_new_net(app);
+        app_picture_path(app, value, path, sizeof path);
+        result = !app_picture_fetch(net, value, path, watch);
+        net_free(net);
+        if (!result) puts(path);
+    } else if (!strcmp(command, "enqueue") && value) result = !storage_queue_add(app_storage(app), atoll(value), QUEUE_LAST);
     else if (!strcmp(command, "queue")) {
         EpisodeList list;
         storage_queue(app_storage(app), &list);
@@ -87,7 +94,7 @@ int main(int argc, char **argv)
     else {
         puts("podcast FOLDER add ADDRESS | feeds | refresh | episodes [FEED] | notes EPISODE | download EPISODE\n"
              "               delete EPISODE | listened EPISODE SECONDS DURATION | remove FEED |\n"
-             "               enqueue EPISODE | queue | finished EPISODE [delete] | import FILE.opml | export FILE.opml");
+             "               enqueue EPISODE | queue | finished EPISODE [delete] | picture ADDRESS | import FILE.opml | export FILE.opml");
         result = 2;
     }
     app_close(app);

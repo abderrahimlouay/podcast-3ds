@@ -37,6 +37,7 @@ void ui_run(App *app)
     feeds_page();
     playing_close();
     downloads_stop();
+    covers_stop();
 }
 
 void ui_stop(void)

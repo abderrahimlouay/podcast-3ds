@@ -101,6 +101,13 @@ int downloads_changes(void);       // grows when the list changed or one is comp
 int64_t downloads_finished(void);  // the last that was completed
 void downloads_text(int64_t episode, int error, char *out, size_t size);
 
+void downloads_want_picture(const char *url); // when nothing else runs; cover_arrived is called afterwards
+
+// ---- covers.c ----
+bool cover_draw(const char *url, const char *otherwise, int x, int y, int size); // the first of the two that is there; asks for what is missing
+void cover_arrived(const char *url, bool ok);
+void covers_stop(void);
+
 // ---- the pages ----
 void downloads_page(void);
 void player_page(void);

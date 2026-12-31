@@ -44,6 +44,8 @@ void notes_page(int64_t id, bool from_player)
     day_text(e.published, day, sizeof day);
     length_text(e.duration, length, sizeof length);
     snprintf(text, sizeof text, "%s%s%s", day, *length ? "  \xC2\xB7  " : "", length);
+    Feed f;
+    storage_feed(ui.storage, e.feed_id, &f);
     int scroll = 0, changes = -1, error = -1;
     bool queued = in_queue(id);
     fresh();
@@ -73,9 +75,11 @@ void notes_page(int64_t id, bool from_player)
             box(TOP_W - 5, (int)((int64_t)(SCREEN_H - bar) * scroll / most), 3, bar, t.faint);
         }
         lower();
-        label(most ? "Move the pen here to read on" : "", LOW_W / 2, 36, 14, t.faint, false, TEXT_CENTER, LOW_W - 20);
-        label(e.played ? "Played" : e.position ? "Started" : e.is_new ? "New" : "", LOW_W / 2, 66, 15, t.good, true, TEXT_CENTER, 0);
-        label(e.favorite ? "\xE2\x98\x85" : "", LOW_W / 2, 86, 22, t.star, false, TEXT_CENTER, 0);
+        cover_draw(e.image_url, f.image_url, 8, 8, 104);
+        label(most ? "Move the pen here" : "", 216, 18, 14, t.faint, false, TEXT_CENTER, 190);
+        label(most ? "to read on" : "", 216, 36, 14, t.faint, false, TEXT_CENTER, 190);
+        label(e.played ? "Played" : e.position ? "Started" : e.is_new ? "New" : "", 216, 66, 15, t.good, true, TEXT_CENTER, 0);
+        label(e.favorite ? "\xE2\x98\x85" : "", 216, 86, 22, t.star, false, TEXT_CENTER, 0);
         if (e.file) {
             main |= button(5, 122, 205, 60, playing_id() == id && playing_sounds() ? "Open the player (A)" : e.position ? "Go on playing (A)" : "Play (A)", t.accent, 0xFFFFFF);
             drop = quiet_button(215, 154, 100, 28, "Delete file");
@@ -115,5 +119,6 @@ void notes_page(int64_t id, bool from_player)
     layout_free(&title);
     layout_free(&notes);
     episode_clear(&e);
+    feed_clear(&f);
     fresh();
 }

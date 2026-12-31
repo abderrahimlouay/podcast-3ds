@@ -8,11 +8,12 @@ ALLOWED = {
     "parser": {"model"},
     "storage": {"model"},
     "net": {"model"},
-    "app": {"model", "parser", "storage", "net"},
+    "app": {"model", "parser", "storage", "net", "picture"},
     "platform": {"model", "playback"},
     "page": set(),
+    "picture": set(),
     "playback": {"model"},
-    "ui": {"model", "page", "storage", "net", "app", "platform"},
+    "ui": {"model", "page", "storage", "net", "app", "platform", "picture"},
     "main.c": {"app", "platform", "ui"},
 }
 CONSOLE_ONLY = {"ui", "platform", "main.c"}  # the only modules that may include <3ds.h>

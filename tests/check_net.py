@@ -227,6 +227,15 @@ check(mark().endswith("P"), "the last half minute is the end")
 run("a", "listened", episode, 20, 40)
 check(mark().endswith("P"), "played stays played")
 
+# Covers
+picture = work / "cover.png"
+subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=300x300", "-frames:v", "1", "-y", picture], check=True)
+sound, state["audio"] = state["audio"], picture.read_bytes()
+code, out = run("a", "picture", f"{site}/audio")
+check(code == 0 and pathlib.Path(out.strip()).stat().st_size == 4 + 2 * 128 * 128, f"a cover: {out}")
+state["audio"] = sound
+check(run("a", "picture", f"{site}/audio")[0] and not list((work / "a" / "covers").glob("*.tmp")), "sound is not a cover")
+
 # The queue: what plays after an episode
 run("a", "download", episode)
 others = [l.split("\t")[0] for l in run("a", "episodes")[1].splitlines() if l.split("\t")[0] not in (episode, page)]

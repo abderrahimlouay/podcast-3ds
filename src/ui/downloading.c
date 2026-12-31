@@ -18,6 +18,9 @@ static struct {
     u64 again;                // ms: not before this
     u64 since; int from;      // to know the speed
 } d;
+static char wanted[512], picture[512]; // covers: the next one, and the one that is fetched now
+static char picture_path[512];
+static bool picture_ok;
 static volatile bool on_hold;    // a long action uses the library and the Wi-Fi: we go on afterwards
 static bool paused, awake_for_it, look = true; // look: something may wait in the list
 static int changes, waiting;
@@ -26,7 +29,7 @@ static bool watched;          // a page showed how far it is
 
 int downloads_changes(void) { return changes; }
 int64_t downloads_finished(void) { return finished; }
-int64_t downloads_running(void) { return d.thread ? d.job.episode : 0; }
+int64_t downloads_running(void) { return d.thread && !*picture ? d.job.episode : 0; }
 bool downloads_paused(void) { return paused; }
 int downloads_waiting(void) { return waiting; }
 
@@ -41,12 +44,37 @@ static void work(void *unused)
 {
     (void)unused;
     if (!d.net) d.net = app_new_net(ui.app);
-    if (d.net) d.report = app_transfer_run(d.net, &d.job, (AppProgress){ progress, NULL });
+    if (*picture) picture_ok = d.net && app_picture_fetch(d.net, picture, picture_path, (AppProgress){ progress, NULL });
+    else if (d.net) d.report = app_transfer_run(d.net, &d.job, (AppProgress){ progress, NULL });
     else { d.report = (AppReport){ .result = APP_NETWORK, .net = NET_NO_CONNECTION }; }
     d.finished = true;
 }
 
 static void changed(void) { look = true; changes++; awake = 3; }
+
+static bool begin_thread(void)
+{
+    d.cancel = d.finished = false;
+    d.done = d.total = d.from = 0;
+    d.since = 0;
+    s32 priority = 0x30;
+    svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+    d.thread = threadCreate(work, NULL, 192 << 10, priority + 1, -2, false); // after the screens and the player
+    return d.thread != NULL;
+}
+
+void downloads_want_picture(const char *url)
+{
+    if (strlen(url) < sizeof wanted && strcmp(url, picture)) strcpy(wanted, url);
+}
+
+static void start_picture(void)
+{
+    strcpy(picture, wanted);
+    *wanted = 0;
+    app_picture_path(ui.app, picture, picture_path, sizeof picture_path);
+    if (!begin_thread()) { cover_arrived(picture, false); *picture = 0; }
+}
 
 static void start(int64_t id)
 {
@@ -63,13 +91,7 @@ static void start(int64_t id)
     }
     if (d.job.episode != id) d.tries = d.before = 0;
     d.job = job;
-    d.cancel = d.finished = false;
-    d.done = d.total = d.from = 0;
-    d.since = 0;
-    s32 priority = 0x30;
-    svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
-    d.thread = threadCreate(work, NULL, 192 << 10, priority + 1, -2, false); // after the screens and the player
-    if (!d.thread) { app_transfer_end(ui.app, &d.job, (AppReport){ .result = APP_NETWORK }); d.again = osGetTime() + 10000; }
+    if (!begin_thread()) { app_transfer_end(ui.app, &d.job, (AppReport){ .result = APP_NETWORK }); d.again = osGetTime() + 10000; }
     changed();
 }
 
@@ -78,6 +100,12 @@ static void finish(void) // the thread is over
     threadJoin(d.thread, U64_MAX);
     threadFree(d.thread);
     d.thread = NULL;
+    if (*picture) {
+        if (d.cancel && !picture_ok) *wanted = 0; // the page asks again
+        else cover_arrived(picture, picture_ok);
+        *picture = 0;
+        return;
+    }
     const int64_t id = d.job.episode;
     AppReport r = app_transfer_end(ui.app, &d.job, d.report);
     if (r.result == APP_OK) { storage_download_remove(ui.storage, id); finished = id; }
@@ -104,13 +132,14 @@ void downloads_step(void) // from tick
         }
         look = false;
     }
+    if (!d.thread && !on_hold && *wanted) start_picture(); // takes seconds, a download minutes
     if (!d.thread && !paused && !on_hold && waiting && osGetTime() >= d.again) {
         if ((next = storage_download_next(ui.storage))) start(next); else look = true;
     }
-    const bool on = d.thread || (waiting && !paused); // closing the lid would cut the connection
+    const bool on = downloads_running() || (waiting && !paused); // closing the lid would cut the connection
     if (on != awake_for_it) { platform_awake(on); awake_for_it = on; }
     static u64 drawn;
-    if (watched && d.thread && osGetTime() - drawn > 700 && !platform_lid_closed()) { drawn = osGetTime(); watched = false; awake = awake ? awake : 1; }
+    if (watched && downloads_running() && osGetTime() - drawn > 700 && !platform_lid_closed()) { drawn = osGetTime(); watched = false; awake = awake ? awake : 1; }
 }
 
 static void stop(void)

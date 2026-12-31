@@ -1,6 +1,7 @@
 #include "app.h"
 #include "../parser/feed_parser.h"
 #include "../parser/opml.h"
+#include "../picture/picture.h"
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { MAX_PATH = 512, MAX_FEED = 64 << 20, MAX_OPML = 8 << 20 };
+enum { MAX_PATH = 512, MAX_FEED = 64 << 20, MAX_OPML = 8 << 20, MAX_IMAGE = 12 << 20 };
 struct App { char folder[256]; char *certificates; Storage *storage; Net *net; };
 
 App *app_open(const char *folder, const char *certificates)
@@ -20,6 +21,8 @@ App *app_open(const char *folder, const char *certificates)
     if (!a || snprintf(a->folder, sizeof a->folder, "%s", folder) >= (int)sizeof a->folder) { free(a); return NULL; }
     mkdir(folder, 0777);
     snprintf(path, sizeof path, "%s/episodes", folder);
+    mkdir(path, 0777);
+    snprintf(path, sizeof path, "%s/covers", folder);
     mkdir(path, 0777);
     snprintf(path, sizeof path, "%s/library.db", folder);
     a->storage = storage_open(path);
@@ -228,6 +231,29 @@ static void episode_path(const App *a, const Episode *e, char *path)
     snprintf(path, MAX_PATH, "%s/episodes/%lld%s", a->folder, (long long)e->id, ending(e));
 }
 
+// ---- Covers ----
+
+void app_picture_path(const App *a, const char *url, char *path, size_t size) // many episodes can have the same one
+{
+    uint64_t hash = 14695981039346656037u; // FNV-1a
+    for (const char *p = url; *p; p++) hash = (hash ^ (unsigned char)*p) * 1099511628211u;
+    snprintf(path, size, "%s/covers/%08lx%08lx", a->folder, (unsigned long)(hash >> 32), (unsigned long)(hash & 0xFFFFFFFF));
+}
+
+bool app_picture_fetch(Net *net, const char *url, const char *path, AppProgress progress)
+{
+    char whole[MAX_PATH + 4];
+    NetAnswer answer;
+    snprintf(whole, sizeof whole, "%s.tmp", path);
+    bool ok = net_get(net, &(NetRequest){ .url = url, .max_size = MAX_IMAGE, .progress = progress.progress, .user = progress.user }, whole, &answer) == NET_OK
+        && picture_make(whole, path);
+    net_answer_clear(&answer);
+    unlink(whole);
+    return ok;
+}
+
+// ---- Episodes ----
+
 Net *app_new_net(const App *a) { return net_new(a->certificates); }
 
 AppReport app_transfer_start(App *a, int64_t id, AppTransfer *t)
@@ -240,6 +266,10 @@ AppReport app_transfer_start(App *a, int64_t id, AppTransfer *t)
     t->size = e.audio_size;
     t->url = strdup(e.audio_url);
     episode_path(a, &e, t->path);
+    if (e.image_url) {
+        t->image = strdup(e.image_url);
+        app_picture_path(a, e.image_url, t->image_path, sizeof t->image_path);
+    }
     episode_clear(&e);
     return t->url ? r : report(APP_STORAGE, t->feed, "no memory");
 }
@@ -248,6 +278,7 @@ AppReport app_transfer_run(Net *net, const AppTransfer *t, AppProgress progress)
 {
     NetAnswer answer;
     AppReport r = report(APP_OK, t->feed, NULL);
+    if (t->image && access(t->image_path, F_OK)) app_picture_fetch(net, t->image, t->image_path, (AppProgress){ 0 }); // it goes on without
     NetResult result = net_download(net, &(NetRequest){ .url = t->url, .progress = progress.progress, .user = progress.user }, t->path, &answer);
     if (result != NET_OK) { r = report(APP_NETWORK, t->feed, answer.message); r.net = result; }
     else if (answer.type && !strncasecmp(answer.type, "text/html", 9)) { // the sign-in page of a hotspot, for example
@@ -262,8 +293,8 @@ AppReport app_transfer_run(Net *net, const AppTransfer *t, AppProgress progress)
 AppReport app_transfer_end(App *a, AppTransfer *t, AppReport r)
 {
     if (r.result == APP_OK && !storage_set_file(a->storage, t->episode, t->path)) r = report(APP_STORAGE, t->feed, storage_error(a->storage));
-    free(t->url);
-    t->url = NULL;
+    free(t->url); free(t->image);
+    t->url = t->image = NULL;
     return r;
 }
 

@@ -191,12 +191,13 @@ static void draw_top(const Feed *f, const Layout *description)
     layout_draw(description, 16, 86, 86, SCREEN_H, t.ink, dark);
     box(0, 0, TOP_W, 79, t.panel);
     box(0, 79, TOP_W, 1, t.line);
-    label(f->title ? f->title : f->url, 16, 8, 19, t.ink, true, TEXT_LEFT, TOP_W - 32);
-    label(f->author ? f->author : "", 16, 33, 14, t.faint, false, TEXT_LEFT, TOP_W - 32);
+    cover_draw(f->image_url, NULL, 8, 8, 64);
+    label(f->title ? f->title : f->url, 84, 8, 19, t.ink, true, TEXT_LEFT, TOP_W - 96);
+    label(f->author ? f->author : "", 84, 33, 14, t.faint, false, TEXT_LEFT, TOP_W - 96);
     day_text(f->refreshed, day, sizeof day);
     if (f->refreshed) snprintf(text, sizeof text, "%d not played  \xC2\xB7  refreshed %s", f->unplayed, day);
     else snprintf(text, sizeof text, "Not loaded yet: press X, then Refresh");
-    label(text, 16, 54, 13, t.faint, false, TEXT_LEFT, TOP_W - 32);
+    label(text, 84, 54, 13, t.faint, false, TEXT_LEFT, TOP_W - 96);
 }
 
 void feeds_page(void)

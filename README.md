@@ -10,7 +10,7 @@ A podcast app for the Nintendo 3DS, in the spirit of [AntennaPod](https://github
 ## Building
 
 ```sh
-./test.sh    # tests on the PC: CMake, GCC, Python 3, ffmpeg, libcurl4-openssl-dev and libopusfile-dev
+./test.sh    # tests on the PC: CMake, GCC, Python 3, ffmpeg, libcurl4-openssl-dev, libopusfile-dev, libpng-dev, libjpeg-dev and libjpeg-progs
 ./build.sh   # for the 3DS: Docker
 ```
 
@@ -34,7 +34,7 @@ python3 tests/check_feeds.py build-pc/feed_dump my-feed.xml
 
 ## Credits
 
-Written from scratch in C; no code comes from AntennaPod, whose features and module names were the model. [SQLite](https://sqlite.org) is in `third_party` (public domain). Network: curl, Mbed TLS and zlib. MP3: [dr_mp3](https://github.com/mackron/dr_libs) in `third_party` (public domain). Opus: libopus, opusfile and libogg. AAC: the decoder of the Fraunhofer FDK AAC Codec Library for Android in `third_party`, under [a licence of its own](licenses/fdk-aac/NOTICE), which gives no patent licence. Text: [HarfBuzz](https://harfbuzz.github.io) in `third_party`, FreeType, FriBidi, and the Noto and DejaVu fonts; their licences are in `licenses`. The text drawing and the keyboard come from my other app, [Kioku](https://github.com/abderrahimlouay/kioku-3ds). `romfs/cacert.pem` is Mozilla's list of certificate authorities, [as published by curl](https://curl.se/docs/caextract.html) (MPL 2.0).
+Written from scratch in C; no code comes from AntennaPod, whose features and module names were the model. [SQLite](https://sqlite.org) is in `third_party` (public domain). Network: curl, Mbed TLS and zlib. MP3: [dr_mp3](https://github.com/mackron/dr_libs) in `third_party` (public domain). Covers: [libjpeg-turbo](https://libjpeg-turbo.org) (this software is based in part on the work of the Independent JPEG Group) and libpng. Opus: libopus, opusfile and libogg. AAC: the decoder of the Fraunhofer FDK AAC Codec Library for Android in `third_party`, under [a licence of its own](licenses/fdk-aac/NOTICE), which gives no patent licence. Text: [HarfBuzz](https://harfbuzz.github.io) in `third_party`, FreeType, FriBidi, and the Noto and DejaVu fonts; their licences are in `licenses`. The text drawing and the keyboard come from my other app, [Kioku](https://github.com/abderrahimlouay/kioku-3ds). `romfs/cacert.pem` is Mozilla's list of certificate authorities, [as published by curl](https://curl.se/docs/caextract.html) (MPL 2.0).
 
 The app's own code is under the [MIT licence](LICENSE).
 

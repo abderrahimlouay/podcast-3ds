@@ -24,6 +24,7 @@ The app is a set of small modules, one folder each in `src`. Each does one job a
 | `storage` | Keeps subscriptions, episodes, queue and settings (SQLite) | `model` | yes |
 | `net` | HTTP requests and downloads | `model` | yes |
 | `playback` | Reads an audio file as samples, with seeking: MP3, AAC in MP4, Opus. `stretch` plays them faster or slower at the same pitch | `model` | yes |
+| `picture` | Turns a cover (JPEG, PNG) of any size into a small square | nothing | yes |
 | `app` | Joins the modules above into actions. Has the rules, no drawing | all above | yes |
 | `page` | Turns show notes (HTML) into pieces of styled text | nothing | yes |
 | `ui` | Shows what `app` says, tells it what was pressed | `app`, `net` for its results, `storage` to read lists and set marks, `page`, `platform`, `model` | yes |
@@ -50,7 +51,7 @@ The audio arrives in `episodes/12.mp3.part`, with the server's mark of that file
 
 `net` waits until it is done, so `ui` runs long actions in a second thread, with `work_run` in `ui/dialogs.c`, and meanwhile shows how far it is. **The library is used by one thread at a time:** while the second thread runs, the first one only draws and listens for "Cancel".
 
-Episodes are downloaded by a thread of their own, in `ui/downloading.c`, while the listener does other things. It has its own `Net` and never touches the library: `app_transfer_start` and `app_transfer_end` do that in the first thread, from `tick`, and only `app_transfer_run` is in the second. A long action stops it first (`downloads_hold`), and it goes on afterwards where it was.
+Episodes are downloaded by a thread of their own, in `ui/downloading.c`, while the listener does other things. It has its own `Net` and never touches the library: `app_transfer_start` and `app_transfer_end` do that in the first thread, from `tick`, and only `app_transfer_run` is in the second. The covers that a page misses are fetched by the same thread, when no episode is downloading. A long action stops it first (`downloads_hold`), and it goes on afterwards where it was.
 
 Another thread, in `platform/player.c`, decodes the episode 1.6 seconds ahead. It comes before the others, touches only the open audio file, and never the library. It has the sound chip only while something plays: the HOME menu and sleep need it. `ui/playing.c` asks it for the place: `tick` calls `playing_step` on every page, which saves the place every 30 seconds and when it pauses or ends. At the end `app_finished` says which episode of the queue is next.
 
@@ -65,6 +66,7 @@ Each page is one function in `src/ui/..._page.c` with a loop of its own: `tick` 
 | `notes_page.c` | one episode: show notes, download, play, queue, marks |
 | `downloads_page.c` | the downloads that run, wait or failed |
 | `downloading.c` | no page: the downloads in the background |
+| `covers.c` | no page: the covers in memory |
 | `player_page.c` | the player |
 | `playing.c` | no page: the episode that is played, for all of them |
 | `dialogs.c` | questions, messages, waiting |
