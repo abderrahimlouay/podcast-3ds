@@ -10,6 +10,10 @@ void platform_network_stop(void);
 void platform_power_start(void);
 void platform_power_stop(void);
 void platform_awake(bool on); // while on, closing the lid does not stop the program. Counted: as many false as true
+void platform_watch_start(const char *log); // writes to this file when platform_beat was not called for 5 seconds
+void platform_watch_stop(void);
+void platform_beat(void);
+void platform_doing(const char *what); // a constant text
 bool platform_lid_closed(void); // call it often: it also turns the light of the screens off and on
 
 // ---- player.c: one audio file, played by a thread of its own ----
@@ -25,3 +29,4 @@ double player_duration(void);
 bool player_ended(void);
 typedef struct { int load, gaps; } PlayerHealth; // percent of the processor for decoding; times the sound ran out
 PlayerHealth player_health(void);
+const char *player_doing(void); // for the watch

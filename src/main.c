@@ -24,10 +24,14 @@ int main(void)
     else {
         platform_network_start();
         platform_power_start();
+        mkdir("sdmc:/3ds/podcast", 0777);
+        platform_watch_start("sdmc:/3ds/podcast/player.txt");
         App *app = app_open("sdmc:/3ds/podcast", "romfs:/cacert.pem");
         if (app) ui_run(app);
         else ui_message("The library cannot be opened", "It is /3ds/podcast/library.db on the SD card. Is the card full, or locked?");
+        platform_doing("closing the library");
         app_close(app);
+        platform_watch_stop();
         platform_power_stop();
         platform_network_stop();
         ui_stop();

@@ -1,6 +1,7 @@
 // The two screens, touch, and the few shapes every page is made of.
 #include <stdlib.h>
 #include "screen.h"
+#include "../platform/platform.h"
 
 static const Theme LIGHT = {0xF4F6F9, 0xFFFFFF, 0xDCE1E8, 0x1A212C, 0x667180, 0x2866D2, 0x2E8B51, 0xD08A10};
 static const Theme NIGHT = {0x14181F, 0x1F252F, 0x333B48, 0xE8ECF2, 0x98A3B3, 0x5B93F0, 0x38995C, 0xE0A73A};
@@ -25,7 +26,10 @@ void panel(int x, int y, int w, int h, uint32_t c) // with cut corners
 // ---- one turn of a screen's loop ----
 bool tick(void)
 {
+    platform_beat();
+    platform_doing("with the system (HOME menu, sleep)");
     if (leaving || !aptMainLoop()) { leaving = true; return false; }
+    platform_doing("in a page");
     hidScanInput();
     down = hidKeysDown(); held = hidKeysHeld();
     u32 up = hidKeysUp();
@@ -48,9 +52,11 @@ bool tick(void)
 }
 bool begin(void) // false when nothing changed: the last picture stays and the battery rests
 {
-    if (!awake) { gspWaitForVBlank(); return false; }
+    if (!awake) { platform_doing("waiting for the screen"); gspWaitForVBlank(); platform_doing("in a page"); return false; }
     awake--;
+    platform_doing("waiting to draw");
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    platform_doing("drawing");
     text_frame();
     C2D_TargetClear(top_target, rgba(t.paper, 255));
     C2D_TargetClear(low_target, rgba(t.paper, 255));
@@ -58,7 +64,7 @@ bool begin(void) // false when nothing changed: the last picture stays and the b
     return true;
 }
 void lower(void) { C2D_SceneBegin(low_target); }
-void end(void) { if (text_crowded()) awake = 2; C3D_FrameEnd(0); }
+void end(void) { if (text_crowded()) awake = 2; C3D_FrameEnd(0); platform_doing("in a page"); }
 void fresh(void) { tapped = touching = false; down = 0; awake = 3; }
 
 bool inside(int x, int y, int w, int h, int px, int py) { return px >= x && px < x + w && py >= y && py < y + h; }

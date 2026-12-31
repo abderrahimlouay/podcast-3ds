@@ -23,6 +23,8 @@ static struct {
     u64 busy, decoded;      // ticks spent, and ticks of sound made
 } p;
 static bool ready;
+static const char *volatile doing = "none";
+const char *player_doing(void) { return doing; }
 
 static bool waiting(const ndspWaveBuf *b) { return b->status == NDSP_WBUF_QUEUED || b->status == NDSP_WBUF_PLAYING; }
 
@@ -57,17 +59,22 @@ static void work(void *unused)
     (void)unused;
     while (!p.stop) {
         bool rest = true;
+        doing = "waits for its lock";
         LightLock_Lock(&p.lock);
         if (!p.ended && !p.drained && !waiting(&p.buffers[p.next])) {
             if (p.started && !p.paused && !queued()) p.gaps++;
+            doing = "decodes";
             fill(&p.buffers[p.next], p.next);
             if (queued() >= BUFFERS / 2) p.started = true;
             rest = false;
         }
         if (p.drained && !p.ended && !queued()) { p.ended = true; p.paused = true; p.place = audio_duration(p.audio); }
+        if (queued() >= BUFFERS / 4) rest = true; // enough for now: the screens get their turn
         LightLock_Unlock(&p.lock);
-        svcSleepThread(rest ? 20 * 1000 * 1000 : 100 * 1000); // the screens get their turn
+        doing = "rests";
+        svcSleepThread(rest ? 20 * 1000 * 1000 : 100 * 1000);
     }
+    doing = "none";
 }
 
 PlayerResult player_open(const char *path, double seconds)

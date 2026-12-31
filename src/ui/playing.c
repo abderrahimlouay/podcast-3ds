@@ -31,15 +31,19 @@ static void save(void)
     if (!now.id || !player_is_open()) return;
     now.position = (int)player_position();
     if (now.position == now.saved) return;
+    platform_doing("saving the place");
     health(now.sounding ? "playing" : "paused");
     if (app_listened(ui.app, now.id, now.position, (int)(player_duration() + .5), time(NULL))) now.saved = now.position;
+    platform_doing("in a page");
 }
 
 static void sound(bool on) // keeps the console awake for as long as it plays
 {
     if (on != now.sounding) platform_awake(on);
     now.sounding = on;
+    platform_doing("starting or stopping the sound");
     player_pause(!on);
+    platform_doing("in a page");
     awake = 3;
 }
 
@@ -49,6 +53,7 @@ void playing_close(void)
     if (!library_busy) save();
     const bool open = player_is_open();
     if (open) health("closing");
+    platform_doing("closing the player");
     player_close();
     if (open) health("closed");
     memset(&now, 0, sizeof now);
@@ -114,6 +119,7 @@ void playing_seek(double seconds)
 {
     if (!player_is_open() && !playing_start(now.id)) return;
     double most = player_duration() - 1;
+    platform_doing("skipping");
     player_seek(seconds > most ? most : seconds < 0 ? 0 : seconds);
     awake = 3;
 }
@@ -121,11 +127,15 @@ void playing_seek(double seconds)
 void playing_step(void) // from tick, on every page
 {
     static bool shown_closed;
+    platform_doing("asking about the lid");
     bool closed = platform_lid_closed();
+    platform_doing("in a page");
     if (closed != shown_closed) { shown_closed = closed; awake = 3; }
     if (closed) awake = 0;
     if (!now.sounding) return;
+    platform_doing("asking the player");
     now.position = (int)player_position();
+    platform_doing("in a page");
     if (player_ended()) sound(false); // app_listened sees that it is over
     if (!library_busy && (!now.sounding || abs(now.position - now.saved) >= SAVE_EVERY)) save();
 }

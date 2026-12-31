@@ -1,7 +1,7 @@
 #include "platform.h"
 #include <3ds.h>
 
-static bool ptm, light, closed;
+static bool ptm, light, closed, dark; // dark: we turned the screens off
 static int awake;
 
 void platform_power_start(void)
@@ -12,10 +12,10 @@ void platform_power_start(void)
 
 void platform_power_stop(void)
 {
-    if (closed && light) GSPLCD_PowerOnAllBacklights();
+    if (dark && light) GSPLCD_PowerOnAllBacklights();
     if (light) gspLcdExit();
     if (ptm) ptmuExit();
-    ptm = light = closed = false;
+    ptm = light = closed = dark = false;
 }
 
 void platform_awake(bool on)
@@ -30,6 +30,8 @@ bool platform_lid_closed(void)
     if (!ptm || R_FAILED(PTMU_GetShellState(&open))) return false;
     if (closed == !open) return closed;
     closed = !open;
-    if (light) { if (closed) GSPLCD_PowerOffAllBacklights(); else GSPLCD_PowerOnAllBacklights(); }
+    // Only while we keep it awake: otherwise the console goes to sleep now, and sees to the screens itself.
+    if (light && closed && awake) { GSPLCD_PowerOffAllBacklights(); dark = true; }
+    if (light && !closed && dark) { GSPLCD_PowerOnAllBacklights(); dark = false; }
     return closed;
 }
