@@ -217,6 +217,14 @@ static void test_storage(const char *path)
     CHECK(storage_queue_add(s, ib, QUEUE_LAST) && storage_queue_add(s, ic, QUEUE_LAST) && queue_is(s, "bc"));
     CHECK(storage_queue_add(s, ia, QUEUE_NEXT) && queue_is(s, "abc") && storage_queue_add(s, ia, 1) && queue_is(s, "bac"));
     CHECK(storage_queue_add(s, ib, QUEUE_LAST) && queue_is(s, "acb") && storage_queue_add(s, ib, 99) && queue_is(s, "acb"));
+    CHECK(storage_download_next(s) == 0 && storage_download_error(s, ia) == -1);
+    CHECK(storage_download_add(s, ib) && storage_download_add(s, ia) && storage_download_next(s) == ib && storage_download_error(s, ib) == 0);
+    CHECK(storage_download_failed(s, ib, 7) && storage_download_next(s) == ia && storage_download_error(s, ib) == 7);
+    CHECK(storage_download_add(s, ib) && storage_download_next(s) == ib && !storage_download_add(s, 9999));
+    EpisodeList waiting;
+    CHECK(storage_downloads(s, &waiting) && waiting.count == 2 && waiting.items[0].id == ib);
+    episode_list_free(&waiting);
+    CHECK(storage_download_remove(s, ib) && storage_download_next(s) == ia);
     CHECK(storage_queue_remove(s, ic) && queue_is(s, "ab") && !storage_queue_add(s, 9999, 0) && queue_is(s, "ab"));
 
     CHECK(storage_begin(s) && storage_remove_feed(s, one));

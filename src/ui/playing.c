@@ -9,7 +9,7 @@
 enum { SAVE_EVERY = 30 }; // seconds; more often would only wear the SD card
 
 static struct { int64_t id, feed; char title[200], podcast[100]; int position, saved; bool sounding; } now;
-bool library_busy;
+bool library_busy, play_next = true, delete_played;
 static int speed = 100; // percent
 
 int playing_speed(void) { return speed; }
@@ -97,7 +97,7 @@ void playing_restore(void) // the one of the last time; its file is opened when 
     free(last);
 }
 
-bool playing_start(int64_t id)
+static bool open_it(int64_t id, bool quiet)
 {
     if (now.id == id && player_is_open()) { sound(true); return true; }
     if (now.id != id) playing_close();
@@ -114,11 +114,31 @@ bool playing_start(int64_t id)
         return true;
     }
     if (r == PLAYER_NO_FILE) { storage_set_file(ui.storage, id, NULL); memset(&now, 0, sizeof now); }
-    ui_message("It cannot be played", r == PLAYER_NO_FILE ? "Its file is not on the SD card any more. Please download it again."
+    if (!quiet) ui_message("It cannot be played", r == PLAYER_NO_FILE ? "Its file is not on the SD card any more. Please download it again."
         : r == PLAYER_UNKNOWN ? "MP3, AAC (.m4a) and Opus can be played, and this file is something else, or damaged."
         : r == PLAYER_NO_SOUND ? "The console's sound file is missing: /3ds/dspfirm.cdc. The program DSP1 makes it, once."
         : "There is not enough memory.");
     return false;
+}
+
+bool playing_start(int64_t id) { return open_it(id, false); }
+
+// The end of an episode: the queue goes on.
+static void over(void)
+{
+    const int64_t id = now.id;
+    platform_awake(true); // or the console would fall asleep between two episodes when its lid is closed
+    save();
+    if (delete_played) playing_close(); // its file goes
+    int64_t next = app_finished(ui.app, id, delete_played);
+    if (now.sounding) sound(false);
+    for (int tries = 0; play_next && next && tries < 20; tries++) {
+        if (open_it(next, true)) break;
+        storage_queue_remove(ui.storage, next); // its file is gone, or cannot be played
+        next = app_finished(ui.app, id, false);
+    }
+    platform_awake(false);
+    awake = 3;
 }
 
 void playing_toggle(void)
@@ -151,8 +171,9 @@ void playing_step(void) // from tick, on every page
     platform_doing("asking the player");
     now.position = (int)player_position();
     platform_doing("in a page");
-    if (player_ended()) sound(false); // app_listened sees that it is over
-    if (!library_busy && (!now.sounding || abs(now.position - now.saved) >= SAVE_EVERY)) save();
+    if (library_busy) return;
+    if (player_ended()) over();
+    else if (abs(now.position - now.saved) >= SAVE_EVERY) save();
 }
 
 int playing_position(void) { return player_is_open() ? (int)player_position() : now.position; }

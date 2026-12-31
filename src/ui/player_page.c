@@ -12,15 +12,16 @@ static void line(int x, int y, int w, int h, int at, int whole)
     box(x, y, done, h, t.accent);
 }
 
-void player_page(void)
+static bool show(int64_t id) // true: another episode began
 {
     Episode e = { 0 };
-    if (!playing_id() || !storage_episode(ui.storage, playing_id(), &e)) { episode_clear(&e); return; }
+    if (!id || !storage_episode(ui.storage, id, &e)) { episode_clear(&e); return false; }
     Run run = { .kind = RUN_TEXT, .bold = 1, .align = ALIGN_LEFT, .size = 1, .color = NO_COLOR, .text = e.title ? e.title : "?" };
     Layout title = layout_make(&(Page){ &run, 1, 1 }, TOP_W - 32, 20);
+    bool left = false; // they went back
     int shown = -1, wanted = -1; // wanted: where the pen is on the line of time
     fresh();
-    for (bool done = false, notes = false, speed = false; !done && tick(); ) {
+    for (bool done = false, notes = false, speed = false; !done && tick() && playing_id() == id; ) {
         int at = playing_position(), whole = player_is_open() ? (int)(player_duration() + .5) : e.duration, jump = 0;
         bool toggle = down & KEY_A;
         u32 again = hidKeysDownRepeat();
@@ -61,6 +62,7 @@ void player_page(void)
             notes |= quiet_button(226, 190, 84, 42, "Notes (X)");
             end();
         }
+        left = done;
         if (toggle) playing_toggle();
         if (speed) {
             static const char *const names[] = { "0.75x", "1x", "1.25x", "1.5x", "1.75x", "2x", "2.5x" };
@@ -71,9 +73,12 @@ void player_page(void)
             fresh();
         }
         if (jump) playing_seek(at + jump);
-        if (notes && !done) { notes_page(playing_id(), true); done = !playing_id(); fresh(); }
+        if (notes && !done) { notes_page(playing_id(), true); left = done = !playing_id(); fresh(); }
     }
     layout_free(&title);
     episode_clear(&e);
     fresh();
+    return !left && !leaving && playing_id() && playing_id() != id;
 }
+
+void player_page(void) { while (show(playing_id())) {} }

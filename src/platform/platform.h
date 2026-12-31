@@ -16,6 +16,9 @@ void platform_beat(void);
 void platform_doing(const char *what); // a constant text
 bool platform_lid_closed(void); // call it often: it also turns the light of the screens off and on
 
+#include <stdint.h>
+int64_t platform_free_space(void); // bytes on the SD card; -1: unknown
+
 // ---- player.c: one audio file, played by a thread of its own ----
 typedef enum { PLAYER_OK, PLAYER_NO_FILE, PLAYER_UNKNOWN, PLAYER_NO_MEMORY, PLAYER_NO_SOUND } PlayerResult; // NO_SOUND: dspfirm.cdc is missing
 PlayerResult player_open(const char *path, double seconds); // paused at this place; closes the one before

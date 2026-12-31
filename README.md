@@ -2,7 +2,7 @@
 
 A podcast app for the Nintendo 3DS, in the spirit of [AntennaPod](https://github.com/AntennaPod/AntennaPod): subscribe to any feed, download or stream episodes, keep a queue, and go on where you stopped. No account, no server in between.
 
-**Status: early work.** You can subscribe, refresh, read the show notes, download episodes and play them at another speed, when they are MP3, AAC (`.m4a`) or Opus. The player, phase 4 of 7, is being worked on. There is nothing to download here so far; build it as described below.
+**Status: early work.** You can subscribe, refresh, read the show notes, download episodes in the background, queue them and play them at another speed, when they are MP3, AAC (`.m4a`) or Opus. The player and the queue, phases 4 and 5 of 7, are being tried on the console. There is nothing to download here so far; build it as described below.
 
 - [How the code is organised](docs/ARCHITECTURE.md)
 - [The phases, and what each one brings](docs/ROADMAP.md)

@@ -21,6 +21,7 @@ static const char *const migrations[] = {
     "CREATE INDEX episode_unplayed ON episode (feed_id) WHERE played = 0;"
     "CREATE TABLE queue (episode_id INTEGER PRIMARY KEY REFERENCES episode ON DELETE CASCADE, place INTEGER NOT NULL);"
     "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
+    "CREATE TABLE download (episode_id INTEGER PRIMARY KEY REFERENCES episode ON DELETE CASCADE, place INTEGER NOT NULL, error INTEGER NOT NULL DEFAULT 0);",
 };
 enum { VERSION = sizeof migrations / sizeof *migrations };
 
@@ -293,6 +294,22 @@ bool storage_queue_add(Storage *s, int64_t episode, int place)
     if (!ok) run(s, "ROLLBACK TO queue_add", "");
     return run(s, "RELEASE queue_add", "") && ok;
 }
+
+// ---- Downloads ----
+
+bool storage_downloads(Storage *s, EpisodeList *list)
+{
+    return read_episodes(query(s, "SELECT " COLUMNS " FROM download d JOIN episode e ON e.id = d.episode_id ORDER BY d.place", ""), list);
+}
+bool storage_download_add(Storage *s, int64_t id)
+{
+    return run(s, "INSERT INTO download (episode_id, place) VALUES (?, (SELECT ifnull(max(place), 0) + 1 FROM download))"
+        " ON CONFLICT (episode_id) DO UPDATE SET error = 0", "l", id);
+}
+bool storage_download_remove(Storage *s, int64_t id) { return run(s, "DELETE FROM download WHERE episode_id = ?", "l", id); }
+bool storage_download_failed(Storage *s, int64_t id, int error) { return run(s, "UPDATE download SET error = ? WHERE episode_id = ?", "il", error, id); }
+int64_t storage_download_next(Storage *s) { return number(s, 0, "SELECT episode_id FROM download WHERE error = 0 ORDER BY place LIMIT 1", ""); }
+int storage_download_error(Storage *s, int64_t id) { return (int)number(s, -1, "SELECT error FROM download WHERE episode_id = ?", "l", id); }
 
 // ---- Settings ----
 

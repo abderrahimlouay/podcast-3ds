@@ -116,12 +116,14 @@ static int64_t add(void)
 
 static void lists(void)
 {
-    static const char *const options[] = { "New", "Not played", "Started", "Favourites", "History", "Downloaded", "All", "Search" };
+    static const char *const options[] = { "Queue", "Downloads", "New", "Not played", "Started", "Favourites", "History", "Downloaded", "All", "Search" };
     static const EpisodeFilter filters[] = { EPISODES_NEW, EPISODES_UNPLAYED, EPISODES_STARTED, EPISODES_FAVORITE, EPISODES_HISTORY, EPISODES_DOWNLOADED, EPISODES_ALL };
     static char words[100];
-    int picked = choose("Episodes", options, 8, 0);
+    int picked = choose("Episodes", options, 10, 0) - 2;
+    if (picked == -2) episodes_page(&(EpisodeSource){ .title = options[0], .queue = true });
+    if (picked == -1) downloads_page();
     if (picked < 0) return;
-    if (picked < 7) episodes_page(&(EpisodeSource){ .title = options[picked], .filter = filters[picked] });
+    if (picked < 7) episodes_page(&(EpisodeSource){ .title = options[picked + 2], .filter = filters[picked] });
     else if (type_text("Words in the title", words, sizeof words, TYPE_WORDS) && *words) episodes_page(&(EpisodeSource){ .title = words, .words = words });
 }
 
@@ -129,8 +131,11 @@ static void more(void)
 {
     static const char *const sizes[] = { "Small", "Normal", "Large", "Very large" };
     for (int at = 0; at >= 0 && !leaving; ) {
-        const char *const options[] = { dark ? "Light colours" : "Dark colours", "Size of the show notes", "Save the subscriptions (OPML)" };
-        at = choose("More", options, 3, at);
+        const char *const options[] = { dark ? "Light colours" : "Dark colours", "Size of the show notes", "Save the subscriptions (OPML)",
+            play_next ? "After an episode: play the next" : "After an episode: stop", delete_played ? "Files of what was played: delete" : "Files of what was played: keep" };
+        at = choose("More", options, 5, at);
+        if (at == 3) { play_next = !play_next; storage_set_setting(ui.storage, "play_next", play_next ? "1" : "0"); }
+        if (at == 4) { delete_played = !delete_played; storage_set_setting(ui.storage, "delete_played", delete_played ? "1" : "0"); }
         if (at == 0) { set_theme(!dark); storage_set_setting(ui.storage, "dark", dark ? "1" : "0"); }
         if (at == 1) {
             int size = choose(options[1], sizes, 4, ui.text_size);
@@ -221,6 +226,12 @@ void feeds_page(void)
             if (down & KEY_START) act = QUIT;
             if (!begin()) continue;
             draw_top(f, &description);
+            if (downloads_waiting()) {
+                char some[40];
+                if (downloads_running()) snprintf(some, sizeof some, "\xE2\x86\x93 %d%%", downloads_part());
+                else snprintf(some, sizeof some, "\xE2\x86\x93 %d", downloads_waiting());
+                label(some, TOP_W - 12, SCREEN_H - 24, 14, t.accent, true, TEXT_RIGHT, 0);
+            }
             lower();
             for (int i = list.scroll / ROW; i < feeds.count && i * ROW - list.scroll < room; i++) {
                 int y = i * ROW - list.scroll;

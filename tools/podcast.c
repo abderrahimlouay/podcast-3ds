@@ -74,12 +74,20 @@ int main(int argc, char **argv)
     } else if (!strcmp(command, "download") && value) { AppReport r = app_download(app, atoll(value), watch); result = show(&r, "download"); }
     else if (!strcmp(command, "delete") && value) result = !app_delete_download(app, atoll(value));
     else if (!strcmp(command, "listened") && argc > 5) result = !app_listened(app, atoll(value), atoi(argv[4]), atoi(argv[5]), time(NULL));
+    else if (!strcmp(command, "enqueue") && value) result = !storage_queue_add(app_storage(app), atoll(value), QUEUE_LAST);
+    else if (!strcmp(command, "queue")) {
+        EpisodeList list;
+        storage_queue(app_storage(app), &list);
+        list_episodes(&list);
+        episode_list_free(&list);
+    } else if (!strcmp(command, "finished") && value) printf("%lld\n", (long long)app_finished(app, atoll(value), argc > 4));
     else if (!strcmp(command, "remove") && value) result = !app_unsubscribe(app, atoll(value));
     else if (!strcmp(command, "import") && value) { int n = app_import_opml(app, value); printf("%d imported\n", n); result = n < 0; }
     else if (!strcmp(command, "export") && value) result = !app_export_opml(app, value);
     else {
         puts("podcast FOLDER add ADDRESS | feeds | refresh | episodes [FEED] | notes EPISODE | download EPISODE\n"
-             "               delete EPISODE | listened EPISODE SECONDS DURATION | remove FEED | import FILE.opml | export FILE.opml");
+             "               delete EPISODE | listened EPISODE SECONDS DURATION | remove FEED |\n"
+             "               enqueue EPISODE | queue | finished EPISODE [delete] | import FILE.opml | export FILE.opml");
         result = 2;
     }
     app_close(app);

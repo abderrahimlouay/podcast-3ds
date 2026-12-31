@@ -227,10 +227,26 @@ check(mark().endswith("P"), "the last half minute is the end")
 run("a", "listened", episode, 20, 40)
 check(mark().endswith("P"), "played stays played")
 
+# The queue: what plays after an episode
+run("a", "download", episode)
+others = [l.split("\t")[0] for l in run("a", "episodes")[1].splitlines() if l.split("\t")[0] not in (episode, page)]
+def queue(): return [l.split("\t")[0] for l in run("a", "queue")[1].splitlines()]
+def after(name, *more): return run("a", "finished", name, *more)[1].strip()
+first = others[0]
+for name in (first, page, episode): run("a", "enqueue", name)
+check(queue() == [first, page, episode], "the queue keeps its order")
+check(after(first) == episode and queue() == [page, episode], "what is not downloaded is passed over")
+run("a", "enqueue", first)
+check(after(first) == episode, "the last one is over: from the beginning")
+check(after(first) == episode, "one outside the queue is over: the first of the queue")
+check(after(episode, "delete") == "0" and queue() == [page] and not list(target.parent.iterdir()), "the end of the queue, file gone")
+check(mark() == "--P", "it is played")
+
 run("a", "download", episode)
 run("a", "export", work / "all.opml")
 check("2 imported" in run("c", "import", work / "all.opml")[1] and "0 imported" in run("c", "import", work / "all.opml")[1], "opml")
-check(run("c", "import", PROGRAM)[0], "not opml")
+(work / "page.html").write_text("<html><body><p>A web page</p></body></html>")
+check(run("c", "import", work / "page.html")[0], "not opml")
 check("4 new" not in run("c", "refresh")[1] and run("c", "episodes")[1].count("Episode") == 5, "refresh after import")
 for line in run("a", "feeds")[1].splitlines():
     run("a", "remove", line.split("\t")[0])

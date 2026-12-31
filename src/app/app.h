@@ -27,8 +27,17 @@ typedef bool AppEach(void *user, const AppReport *report, int done, int total);
 int app_refresh_all(App *app, AppProgress progress, AppEach *each, void *user); // new episodes
 
 AppReport app_download(App *app, int64_t episode, AppProgress progress); // goes on where the last call stopped
+// The same in three steps, so that the library is free while it runs. Only the middle one may be in another thread.
+typedef struct { int64_t episode, feed, size; char *url; char path[512]; } AppTransfer; // size: what the feed says, or 0
+AppReport app_transfer_start(App *app, int64_t episode, AppTransfer *transfer); // APP_NOTHING_NEW: it is downloaded already
+AppReport app_transfer_run(Net *net, const AppTransfer *transfer, AppProgress progress); // with a Net of its own
+AppReport app_transfer_end(App *app, AppTransfer *transfer, AppReport report); // always after a start; frees it
+Net *app_new_net(const App *app); // for another thread. NULL: no memory
 // How far they listened. The last half minute, usually thanks and music, counts as the end: the episode is then played.
 bool app_listened(App *app, int64_t episode, int seconds, int duration, int64_t now);
+// An episode is over: it leaves the queue, is played, and if wanted its file goes, unless it is a favourite.
+// Gives the one to play now: the next of the queue that is downloaded, else the first. 0: none.
+int64_t app_finished(App *app, int64_t episode, bool delete_file);
 bool app_delete_download(App *app, int64_t episode);
 bool app_unsubscribe(App *app, int64_t feed); // with its downloads
 

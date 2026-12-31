@@ -32,8 +32,11 @@ void ui_run(App *app)
     ui.text_size = setting("text_size", 1) & 3;
     set_theme(setting("dark", 0));
     playing_restore();
+    play_next = setting("play_next", 1);
+    delete_played = setting("delete_played", 0);
     feeds_page();
     playing_close();
+    downloads_stop();
 }
 
 void ui_stop(void)

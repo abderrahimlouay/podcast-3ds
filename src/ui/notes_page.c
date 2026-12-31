@@ -15,20 +15,6 @@ static Layout make(const Episode *e)
     return l;
 }
 
-typedef struct { int64_t id; AppReport report; } Download;
-static void download(Work *w)
-{
-    Download *d = w->argument;
-    int before = -1;
-    for (int failed = 0; failed < 5; failed++) { // the Wi-Fi of the console has gaps; it goes on where it stopped
-        d->report = app_download(ui.app, d->id, (AppProgress){ work_progress, w });
-        if (w->cancelled || d->report.result != APP_NETWORK || d->report.net != NET_NO_CONNECTION) return;
-        if (w->done > before) failed = 0;
-        before = w->done;
-        svcSleepThread(2000 * 1000 * 1000LL);
-    }
-}
-
 static void reload(Episode *e)
 {
     int64_t id = e->id;
@@ -37,13 +23,13 @@ static void reload(Episode *e)
     awake = 3;
 }
 
-static void get(Episode *e)
+static bool in_queue(int64_t id)
 {
-    Download d = { .id = e->id };
-    Work w;
-    work_run("Downloading", download, &d, &w);
-    if (!leaving && d.report.result != APP_OK && !(d.report.result == APP_NETWORK && d.report.net == NET_CANCELLED)) ui_message("Not downloaded", report_text(&d.report));
-    reload(e);
+    EpisodeList queue;
+    bool found = false;
+    if (storage_queue(ui.storage, &queue)) for (int i = 0; i < queue.count; i++) found |= queue.items[i].id == id;
+    episode_list_free(&queue);
+    return found;
 }
 
 void notes_page(int64_t id, bool from_player)
@@ -58,10 +44,12 @@ void notes_page(int64_t id, bool from_player)
     day_text(e.published, day, sizeof day);
     length_text(e.duration, length, sizeof length);
     snprintf(text, sizeof text, "%s%s%s", day, *length ? "  \xC2\xB7  " : "", length);
-    int scroll = 0;
+    int scroll = 0, changes = -1, error = -1;
+    bool queued = in_queue(id);
     fresh();
     for (bool done = false; !done && tick(); ) {
         int before = scroll;
+        if (changes != downloads_changes()) { changes = downloads_changes(); error = storage_download_error(ui.storage, id); reload(&e); }
         circlePosition stick;
         hidCircleRead(&stick);
         if (held & KEY_DDOWN) scroll += 5;
@@ -73,7 +61,7 @@ void notes_page(int64_t id, bool from_player)
         if (scroll > most) scroll = most;
         if (scroll < 0) scroll = 0;
         if (scroll != before) awake = 2;
-        bool star = down & KEY_X, played = down & KEY_Y, main = down & KEY_A, drop = false;
+        bool star = down & KEY_X, played = down & KEY_Y, main = down & KEY_A, drop = false, queue = down & KEY_SELECT;
         done = down & KEY_B;
         if (!begin()) continue;
         layout_draw(&title, 16, 14 - scroll, 0, SCREEN_H, t.ink, dark);
@@ -90,19 +78,31 @@ void notes_page(int64_t id, bool from_player)
         label(e.favorite ? "\xE2\x98\x85" : "", LOW_W / 2, 86, 22, t.star, false, TEXT_CENTER, 0);
         if (e.file) {
             main |= button(5, 122, 205, 60, playing_id() == id && playing_sounds() ? "Open the player (A)" : e.position ? "Go on playing (A)" : "Play (A)", t.accent, 0xFFFFFF);
-            drop = quiet_button(215, 122, 100, 60, "Delete file");
+            drop = quiet_button(215, 154, 100, 28, "Delete file");
+        } else if (error >= 0) { // it is among the downloads
+            char what[60] = "Download failed (A)";
+            if (downloads_running() == id) snprintf(what, sizeof what, "Downloading, %d%% (A)", downloads_part());
+            else if (!error) snprintf(what, sizeof what, downloads_paused() ? "Download is paused (A)" : "Download is waiting (A)");
+            main |= quiet_button(5, 122, 205, 60, what);
         } else {
             char what[60] = "Download (A)";
             if (e.audio_size > 1 << 20) snprintf(what, sizeof what, "Download, %d MB (A)", (int)(e.audio_size >> 20));
-            main |= button(5, 122, 310, 60, what, t.accent, 0xFFFFFF);
+            main |= button(5, 122, 205, 60, what, t.accent, 0xFFFFFF);
         }
+        queue |= quiet_button(215, 122, 100, e.file ? 28 : 60, queued ? "Queued" : "Queue");
         done |= quiet_button(5, 190, 100, 44, "Back (B)");
         played |= quiet_button(110, 190, 100, 44, e.played ? "Not played" : "Played");
         star |= quiet_button(215, 190, 100, 44, "Favourite");
         end();
-        if (main && !e.file) get(&e);
+        if (queue) {
+            if (queued) storage_queue_remove(ui.storage, id);
+            else if (storage_queue_add(ui.storage, id, QUEUE_LAST) && !e.file && error < 0) downloads_add(id); // it cannot play otherwise
+            queued = in_queue(id);
+            awake = 3;
+        }
+        if (main && !e.file) { if (error >= 0) downloads_page(); else downloads_add(id); }
         else if (main && playing_start(id)) {
-            if (from_player) done = true; else { player_page(); reload(&e); fresh(); }
+            if (from_player) done = true; else { player_page(); reload(&e); queued = in_queue(id); fresh(); }
         } else if (main) reload(&e);
         if (drop && sure("Delete the file?", "No, keep it", "Yes, the episode stays")) {
             if (playing_id() == id) playing_close();

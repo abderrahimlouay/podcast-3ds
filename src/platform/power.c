@@ -18,6 +18,13 @@ void platform_power_stop(void)
     ptm = light = closed = dark = false;
 }
 
+int64_t platform_free_space(void)
+{
+    FS_ArchiveResource r;
+    if (R_FAILED(FSUSER_GetSdmcArchiveResource(&r))) return -1;
+    return (int64_t)r.freeClusters * r.clusterSize;
+}
+
 void platform_awake(bool on)
 {
     awake += on ? 1 : -1;

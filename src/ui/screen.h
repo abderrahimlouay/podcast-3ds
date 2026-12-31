@@ -81,15 +81,32 @@ int64_t playing_id(void), playing_feed(void); // 0: none
 int playing_position(void);
 int playing_speed(void); // percent
 void playing_set_speed(int percent);
+extern bool play_next, delete_played; // settings: the queue plays by itself; files go when their episode is over
 const char *playing_title(void), *playing_podcast(void);
 void clock_text(int seconds, char *out, size_t size); // 1:02:03
 
+// ---- downloading.c: in the background ----
+void downloads_step(void);         // from tick
+void downloads_stop(void);         // at the end of the program
+void downloads_hold(bool on);      // from the thread of a long action; waits until nothing runs
+bool downloads_add(int64_t episode); // or tries it again
+void downloads_remove(int64_t episode); // with its file
+void downloads_pause(bool on);
+bool downloads_paused(void);
+int downloads_waiting(void);       // with the one that runs
+int64_t downloads_running(void);   // 0: none
+int downloads_part(void);          // percent of the one that runs
+int downloads_changes(void);       // grows when the list changed or one is complete
+int64_t downloads_finished(void);  // the last that was completed
+void downloads_text(int64_t episode, int error, char *out, size_t size);
+
 // ---- the pages ----
+void downloads_page(void);
 void player_page(void);
 typedef struct { App *app; Storage *storage; int text_size; } Ui;
 extern Ui ui;
 void feeds_page(void);
-typedef struct { const char *title; int64_t feed; EpisodeFilter filter; const char *words; } EpisodeSource; // words: a search
+typedef struct { const char *title; int64_t feed; EpisodeFilter filter; const char *words; bool queue; } EpisodeSource; // words: a search
 void episodes_page(const EpisodeSource *source);
 void notes_page(int64_t episode, bool from_player); // from_player: going to the player is going back
 int notes_px(void);

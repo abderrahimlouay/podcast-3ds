@@ -70,7 +70,9 @@ typedef struct { void (*action)(Work *); Work *work; } Start;
 static void thread(void *start)
 {
     Start *s = start;
+    downloads_hold(true); // one at a time: the library, the Wi-Fi and the memory
     s->action(s->work);
+    downloads_hold(false);
     s->work->finished = true;
 }
 

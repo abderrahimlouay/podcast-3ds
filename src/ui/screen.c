@@ -48,6 +48,7 @@ bool tick(void)
     }
     if (down || held || up) awake = 3;
     playing_step();
+    downloads_step();
     return true;
 }
 bool begin(void) // false when nothing changed: the last picture stays and the battery rests

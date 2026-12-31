@@ -11,7 +11,7 @@
 #include <unistd.h>
 
 enum { MAX_PATH = 512, MAX_FEED = 64 << 20, MAX_OPML = 8 << 20 };
-struct App { char folder[256]; Storage *storage; Net *net; };
+struct App { char folder[256]; char *certificates; Storage *storage; Net *net; };
 
 App *app_open(const char *folder, const char *certificates)
 {
@@ -23,8 +23,9 @@ App *app_open(const char *folder, const char *certificates)
     mkdir(path, 0777);
     snprintf(path, sizeof path, "%s/library.db", folder);
     a->storage = storage_open(path);
+    a->certificates = certificates ? strdup(certificates) : NULL;
     a->net = net_new(certificates);
-    if (a->storage && a->net) return a;
+    if (a->storage && a->net && (a->certificates || !certificates)) return a;
     app_close(a);
     return NULL;
 }
@@ -34,6 +35,7 @@ void app_close(App *a)
     if (!a) return;
     storage_close(a->storage);
     net_free(a->net);
+    free(a->certificates);
     free(a);
 }
 
@@ -226,25 +228,52 @@ static void episode_path(const App *a, const Episode *e, char *path)
     snprintf(path, MAX_PATH, "%s/episodes/%lld%s", a->folder, (long long)e->id, ending(e));
 }
 
-AppReport app_download(App *a, int64_t id, AppProgress progress)
+Net *app_new_net(const App *a) { return net_new(a->certificates); }
+
+AppReport app_transfer_start(App *a, int64_t id, AppTransfer *t)
 {
     Episode e;
-    char path[MAX_PATH];
+    *t = (AppTransfer){ .episode = id };
     if (!storage_episode(a->storage, id, &e)) return report(APP_UNKNOWN, 0, "no such episode");
-    AppReport r = report(APP_OK, e.feed_id, NULL);
-    if (!e.file || access(e.file, F_OK)) {
-        episode_path(a, &e, path);
-        NetAnswer answer;
-        NetResult net = net_download(a->net, &(NetRequest){ .url = e.audio_url, .progress = progress.progress, .user = progress.user }, path, &answer);
-        if (net != NET_OK) { r = report(APP_NETWORK, e.feed_id, answer.message); r.net = net; }
-        else if (answer.type && !strncasecmp(answer.type, "text/html", 9)) { // the sign-in page of a hotspot, for example
-            unlink(path);
-            r = report(APP_NETWORK, e.feed_id, "a web page instead of audio");
-            r.net = NET_REFUSED;
-        } else if (!storage_set_file(a->storage, id, path)) r = report(APP_STORAGE, e.feed_id, storage_error(a->storage));
-        net_answer_clear(&answer);
-    }
+    AppReport r = report(e.file && !access(e.file, F_OK) ? APP_NOTHING_NEW : APP_OK, e.feed_id, NULL);
+    t->feed = e.feed_id;
+    t->size = e.audio_size;
+    t->url = strdup(e.audio_url);
+    episode_path(a, &e, t->path);
     episode_clear(&e);
+    return t->url ? r : report(APP_STORAGE, t->feed, "no memory");
+}
+
+AppReport app_transfer_run(Net *net, const AppTransfer *t, AppProgress progress)
+{
+    NetAnswer answer;
+    AppReport r = report(APP_OK, t->feed, NULL);
+    NetResult result = net_download(net, &(NetRequest){ .url = t->url, .progress = progress.progress, .user = progress.user }, t->path, &answer);
+    if (result != NET_OK) { r = report(APP_NETWORK, t->feed, answer.message); r.net = result; }
+    else if (answer.type && !strncasecmp(answer.type, "text/html", 9)) { // the sign-in page of a hotspot, for example
+        unlink(t->path);
+        r = report(APP_NETWORK, t->feed, "a web page instead of audio");
+        r.net = NET_REFUSED;
+    }
+    net_answer_clear(&answer);
+    return r;
+}
+
+AppReport app_transfer_end(App *a, AppTransfer *t, AppReport r)
+{
+    if (r.result == APP_OK && !storage_set_file(a->storage, t->episode, t->path)) r = report(APP_STORAGE, t->feed, storage_error(a->storage));
+    free(t->url);
+    t->url = NULL;
+    return r;
+}
+
+AppReport app_download(App *a, int64_t id, AppProgress progress)
+{
+    AppTransfer t;
+    AppReport r = app_transfer_start(a, id, &t);
+    if (r.result == APP_OK) r = app_transfer_run(a->net, &t, progress);
+    r = app_transfer_end(a, &t, r);
+    if (r.result == APP_NOTHING_NEW) r.result = APP_OK;
     return r;
 }
 
@@ -273,6 +302,30 @@ bool app_listened(App *a, int64_t id, int seconds, int duration, int64_t now)
     if (ok && storage_commit(a->storage)) return true;
     storage_rollback(a->storage);
     return false;
+}
+
+int64_t app_finished(App *a, int64_t id, bool delete_file)
+{
+    EpisodeList queue;
+    Episode e;
+    int64_t next = 0;
+    if (storage_queue(a->storage, &queue)) {
+        bool behind = false;
+        for (int i = 0; i < queue.count; i++) {
+            const Episode *q = &queue.items[i];
+            if (q->id == id) { behind = true; next = 0; } // the ones before it only count when none follows
+            else if (q->file && !next) next = q->id;
+        }
+        if (behind && !next) for (int i = 0; i < queue.count && !next; i++) if (queue.items[i].file && queue.items[i].id != id) next = queue.items[i].id;
+        episode_list_free(&queue);
+    }
+    storage_queue_remove(a->storage, id);
+    storage_set_played(a->storage, id, true);
+    if (delete_file && storage_episode(a->storage, id, &e)) {
+        if (!e.favorite) app_delete_download(a, id);
+        episode_clear(&e);
+    }
+    return next;
 }
 
 // Looks at what is in the folder. Trying the names of every episode takes minutes on an SD card.

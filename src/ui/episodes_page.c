@@ -36,6 +36,7 @@ static void under_title(const Episode *e, char *out, size_t size)
 static bool load(const EpisodeSource *from, EpisodeList *list)
 {
     EpisodeList piece;
+    if (from->queue) return !list->count && storage_queue(ui.storage, list) && false;
     if (from->words) return !list->count && storage_search(ui.storage, from->words, MOST_FOUND, list) && false;
     if (!storage_episodes(ui.storage, from->feed, from->filter, PIECE, list->count, &piece)) return false;
     Episode *longer = piece.count ? realloc(list->items, (size_t)(list->count + piece.count) * sizeof *longer) : NULL;
@@ -60,7 +61,7 @@ static void again(Episode *e) // it may have changed on its own page
 static void draw_top(const EpisodeSource *from, const Episode *e, const Layout *title, const char *podcast)
 {
     char text[100];
-    if (!e) label(from->words ? "Nothing found" : "No episodes here", TOP_W / 2, 108, 18, t.faint, true, TEXT_CENTER, 0);
+    if (!e) label(from->words ? "Nothing found" : from->queue ? "The queue is empty" : "No episodes here", TOP_W / 2, 108, 18, t.faint, true, TEXT_CENTER, 0);
     else {
         int y = 44;
         layout_draw(title, 16, y, 30, 160, t.ink, dark);
@@ -69,7 +70,7 @@ static void draw_top(const EpisodeSource *from, const Episode *e, const Layout *
         label(text, 16, y + 8, 14, t.faint, false, TEXT_LEFT, TOP_W - 32);
         label(podcast, 16, y + 30, 14, t.faint, true, TEXT_LEFT, TOP_W - 32);
         label(e->favorite ? "\xE2\x98\x85" : "", TOP_W - 16, y + 6, 16, t.star, false, TEXT_RIGHT, 0);
-        label("A  open     Y  played     X  favourite", 16, SCREEN_H - 24, 13, t.faint, false, TEXT_LEFT, 0);
+        label(from->queue ? "A  open     Y  move up     X  remove" : "A  open     Y  played     X  favourite", 16, SCREEN_H - 24, 13, t.faint, false, TEXT_LEFT, 0);
     }
     box(0, 0, TOP_W, 29, t.panel);
     box(0, 29, TOP_W, 1, t.line);
@@ -84,8 +85,15 @@ void episodes_page(const EpisodeSource *from)
     char podcast[100] = ""; // named when the list has more than one
     int64_t titled = 0;
     bool left = load(from, &list);
+    int changes = downloads_changes();
+    int64_t playing = playing_id();
     fresh();
     for (bool done = false; !done && tick(); ) {
+        if (from->queue && playing != playing_id()) { playing = playing_id(); episode_list_free(&list); load(from, &list); awake = 3; } // the next one began
+        if (changes != downloads_changes()) {
+            changes = downloads_changes();
+            for (int i = 0; i < list.count; i++) if (list.items[i].id == downloads_finished()) again(&list.items[i]);
+        }
         int open = list_move(&place, list.count, ROW, 0, BAR);
         if (left && (place.scroll + 2 * BAR) / ROW >= list.count) left = load(from, &list);
         Episode *e = list.count ? &list.items[place.at] : NULL;
@@ -118,15 +126,34 @@ void episodes_page(const EpisodeSource *from)
             box(0, BAR, LOW_W, SCREEN_H - BAR, t.paper);
             box(0, BAR, LOW_W, 1, t.line);
             done |= quiet_button(5, BAR + 5, 100, 32, "Back (B)");
-            if (e) {
+            if (e && from->queue) {
+                played |= quiet_button(110, BAR + 5, 100, 32, "Move up");
+                star |= quiet_button(215, BAR + 5, 100, 32, "Remove");
+            } else if (e) {
                 played |= quiet_button(110, BAR + 5, 100, 32, e->played ? "Not played" : "Played");
                 star |= quiet_button(215, BAR + 5, 100, 32, "Favourite");
             }
             end();
         }
+        if (e && from->queue && (star || (played && place.at > 0))) {
+            if (star) storage_queue_remove(ui.storage, e->id);
+            else storage_queue_add(ui.storage, e->id, --place.at);
+            star = played = false;
+            open = -1;
+            episode_list_free(&list);
+            load(from, &list);
+            e = NULL;
+            titled = 0;
+            awake = 3;
+        }
+        if (from->queue) star = played = false;
         if (e && star && storage_set_favorite(ui.storage, e->id, !e->favorite)) { again(e); awake = 3; }
         if (e && played && storage_set_played(ui.storage, e->id, !e->played)) { again(e); awake = 3; }
-        if (open >= 0 && !done) { notes_page(list.items[open].id, false); again(&list.items[open]); fresh(); }
+        if (open >= 0 && !done) {
+            notes_page(list.items[open].id, false);
+            if (from->queue) { episode_list_free(&list); load(from, &list); titled = 0; } else again(&list.items[open]);
+            fresh();
+        }
     }
     layout_free(&title);
     episode_list_free(&list);

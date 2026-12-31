@@ -6,8 +6,8 @@ Each phase ends with something that works and is tested, and is pushed on its ow
 - [x] **2. Network.** HTTPS downloads that can stop and go on, "only if something is new" requests, refresh of all subscriptions, a command-line program for the PC. *Tested on a PC with a server that misbehaves on purpose; and measured on an Old 3DS, see below.*
 - [x] **3. Screens.** Subscriptions, episodes, show notes, adding a feed with the keyboard, Arabic text. *Tried in the Azahar emulator and on an Old 3DS.*
 - [ ] **4. Player.** MP3 first, then AAC (`.m4a`) and Opus; play, pause, skip, speed, going on where you stopped, playing with the lid closed. *All of it is written, and tried in the Azahar emulator. On an Old 3DS, MP3 played, but the app froze once and the reason is not known; the lid, the speeds, AAC and Opus are not tried there yet. Done when an episode plays from start to end on an Old 3DS.*
-- [ ] **5. Downloads and queue.** Download list with progress, playing while it downloads, the queue, deleting what was played, free space. *Done when a queue plays by itself.*
-- [ ] **6. Discover and comfort.** Search for podcasts, cover pictures, chapters, sleep timer, statistics, menus in English, French and Arabic.
+- [ ] **5. Downloads and queue.** Downloads in the background with a list, playing meanwhile, the queue, deleting what was played, free space. *Written; a queue plays by itself in the Azahar emulator, also while another episode downloads. Not tried on an Old 3DS yet.*
+- [ ] **6. Discover and comfort.** Starting an episode before its download is complete; Search for podcasts, cover pictures, chapters, sleep timer, statistics, menus in English, French and Arabic.
 - [ ] **7. Release.** CIA for the HOME menu, icon, website, install guide.
 
 ## Open risks, to try early

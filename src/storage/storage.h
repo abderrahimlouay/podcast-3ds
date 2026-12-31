@@ -48,6 +48,14 @@ bool storage_queue(Storage *storage, EpisodeList *list);
 bool storage_queue_add(Storage *storage, int64_t episode, int place); // moves it when it is there already
 bool storage_queue_remove(Storage *storage, int64_t episode);
 
+// ---- Downloads that wait, in their order ----
+bool storage_downloads(Storage *storage, EpisodeList *list);
+bool storage_download_add(Storage *storage, int64_t episode); // at the end. When it is there already: tries it again
+bool storage_download_remove(Storage *storage, int64_t episode);
+bool storage_download_failed(Storage *storage, int64_t episode, int error); // not 0; it is not tried again by itself
+int64_t storage_download_next(Storage *storage); // the first without an error; 0: none
+int storage_download_error(Storage *storage, int64_t episode); // 0: it waits. -1: not in the list
+
 // ---- Settings ----
 char *storage_setting(Storage *storage, const char *name); // the caller frees it; NULL when never set
 bool storage_set_setting(Storage *storage, const char *name, const char *value);
