@@ -18,6 +18,7 @@ typedef enum {
 typedef struct Net Net;
 Net *net_new(const char *certificates); // file with the authorities to trust; NULL: the system's. One Net for each thread
 void net_free(Net *net);
+void net_set_receive_buffer(Net *net, int bytes); // for connections made from now on. 0: the system's. For tools/probe
 
 // Called while it runs. total is 0 when unknown. false stops it.
 typedef bool NetProgress(void *user, int64_t done, int64_t total);

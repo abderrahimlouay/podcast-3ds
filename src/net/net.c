@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef NET_MBEDTLS // the 3DS
@@ -12,11 +13,21 @@
 #include <mbedtls/x509_crt.h>
 #endif
 
+// The poll() of the 3DS does not wake up when a connection opens, only when its time is over. curl_easy_perform gives
+// it a whole second, which every new connection then takes. So there is a loop of our own below, with short waits.
+#ifdef NET_MBEDTLS
+enum { WAIT_MS = 10 };
+#else
+enum { WAIT_MS = 200 };
+#endif
+
 #define AGENT "Podcast3DS/0.1 (+https://github.com/abderrahimlouay/podcast-3ds)"
 enum { MAX_PATH = 512 };
 
 struct Net {
     CURL *curl;
+    CURLM *multi; // holds the open connections
+    int receive_buffer;
     char *certificates;
 #ifdef NET_MBEDTLS
     mbedtls_x509_crt authorities;
@@ -41,13 +52,14 @@ Net *net_new(const char *certificates)
     Net *n = calloc(1, sizeof *n);
     if (!n) return NULL;
     n->curl = curl_easy_init(); // kept: it reuses connections, and a new secure one takes the console seconds
+    n->multi = curl_multi_init();
     if (certificates) n->certificates = strdup(certificates);
 #ifdef NET_MBEDTLS
     mbedtls_x509_crt_init(&n->authorities);
     // More than 0: some could not be read, the others can be used. Without any, no server is trusted.
     if (certificates && mbedtls_x509_crt_parse_file(&n->authorities, certificates) < 0) { net_free(n); return NULL; }
 #endif
-    if (!n->curl || (certificates && !n->certificates)) { net_free(n); return NULL; }
+    if (!n->curl || !n->multi || (certificates && !n->certificates)) { net_free(n); return NULL; }
     return n;
 }
 
@@ -55,6 +67,7 @@ void net_free(Net *n)
 {
     if (!n) return;
     if (n->curl) curl_easy_cleanup(n->curl);
+    if (n->multi) curl_multi_cleanup(n->multi);
     free(n->certificates);
 #ifdef NET_MBEDTLS
     mbedtls_x509_crt_free(&n->authorities);
@@ -66,6 +79,30 @@ void net_answer_clear(NetAnswer *a)
 {
     free(a->etag); free(a->modified); free(a->type); free(a->moved_to);
     *a = (NetAnswer){ 0 };
+}
+
+void net_set_receive_buffer(Net *n, int bytes) { n->receive_buffer = bytes; }
+
+static int on_socket(void *net, curl_socket_t socket, curlsocktype purpose)
+{
+    int bytes = ((Net *)net)->receive_buffer;
+    (void)purpose;
+    if (bytes) setsockopt(socket, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof bytes); // when refused, the system's stays
+    return CURL_SOCKOPT_OK;
+}
+
+static CURLcode transfer(Net *n)
+{
+    CURLcode result = CURLE_FAILED_INIT;
+    if (curl_multi_add_handle(n->multi, n->curl)) return result;
+    int running = 1, left;
+    while (running) {
+        if (curl_multi_perform(n->multi, &running)) break;
+        if (running && curl_multi_poll(n->multi, NULL, 0, WAIT_MS, NULL)) break;
+    }
+    for (CURLMsg *m; (m = curl_multi_info_read(n->multi, &left)); ) if (m->msg == CURLMSG_DONE) result = m->data.result;
+    curl_multi_remove_handle(n->multi, n->curl);
+    return result;
 }
 
 // ---- One request ----
@@ -230,6 +267,8 @@ static NetResult perform(Net *n, Transfer *t, const char *if_range, bool compres
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, on_progress);
     curl_easy_setopt(c, CURLOPT_XFERINFODATA, t);
+    curl_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, on_socket);
+    curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, n);
 #ifdef NET_MBEDTLS
     curl_easy_setopt(c, CURLOPT_CAINFO, NULL);
     curl_easy_setopt(c, CURLOPT_SSL_CTX_FUNCTION, use_authorities);
@@ -248,7 +287,7 @@ static NetResult perform(Net *n, Transfer *t, const char *if_range, bool compres
     }
     if (headers) curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
 
-    CURLcode code = curl_easy_perform(c);
+    CURLcode code = transfer(n);
     curl_slist_free_all(headers);
     if (code != CURLE_OK) snprintf(t->answer->message, sizeof t->answer->message, "%s", *error ? error : curl_easy_strerror(code));
     else if (t->answer->status >= 400) snprintf(t->answer->message, sizeof t->answer->message, "HTTP %d", t->answer->status);

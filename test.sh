@@ -8,6 +8,7 @@ cmake --build build-pc -j 6 >build-pc/build.log 2>&1 || { cat build-pc/build.log
 grep -E 'warning:' build-pc/build.log || true
 python3 tests/check_net.py build-pc/podcast & # half a minute, because one server stays silent
 net=$!
+build-pc/page_test || { wait $net; exit 1; }
 build-pc/sd_test build-pc/sd_test.db || { wait $net; exit 1; }
 build-pc/core_test build-pc/core_test.db || { wait $net; exit 1; }
 wait $net

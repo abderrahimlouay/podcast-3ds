@@ -1,6 +1,7 @@
 #include "app.h"
 #include "../parser/feed_parser.h"
 #include "../parser/opml.h"
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -188,13 +189,13 @@ AppReport app_subscribe(App *a, const char *text, AppProgress progress)
     return r;
 }
 
-int app_refresh_all(App *a, AppEach *each, void *user)
+int app_refresh_all(App *a, AppProgress progress, AppEach *each, void *user)
 {
     FeedList list;
     int added = 0;
     if (!storage_feeds(a->storage, &list)) return 0;
     for (int i = 0; i < list.count; i++) {
-        AppReport r = refresh(a, &list.items[i], (AppProgress){ 0 });
+        AppReport r = refresh(a, &list.items[i], progress);
         added += r.added;
         if (each && !each(user, &r, i + 1, list.count)) break;
     }
@@ -264,12 +265,39 @@ bool app_delete_download(App *a, int64_t id)
     return storage_set_file(a->storage, id, NULL);
 }
 
+// Looks at what is in the folder. Trying the names of every episode takes minutes on an SD card.
+static void delete_files_of(App *a, int64_t feed)
+{
+    typedef struct { char text[48]; } Name;
+    Name *names = NULL;
+    size_t count = 0, room = 0;
+    char path[MAX_PATH];
+    snprintf(path, sizeof path, "%s/episodes", a->folder);
+    DIR *folder = opendir(path);
+    for (struct dirent *f; folder && (f = readdir(folder)); ) {
+        if (*f->d_name < '0' || *f->d_name > '9' || strlen(f->d_name) >= sizeof(Name)) continue;
+        if (count == room) {
+            Name *more = realloc(names, (room = room * 2 + 16) * sizeof *more);
+            if (!more) break;
+            names = more;
+        }
+        strcpy(names[count++].text, f->d_name);
+    }
+    if (folder) closedir(folder);
+    for (size_t i = 0; i < count; i++) {
+        Episode e;
+        if (storage_episode(a->storage, atoll(names[i].text), &e) && e.feed_id == feed) { // 12.mp3, 12.mp3.part, 12.mp3.tag
+            snprintf(path, sizeof path, "%s/episodes/%s", a->folder, names[i].text);
+            unlink(path);
+        }
+        episode_clear(&e);
+    }
+    free(names);
+}
+
 bool app_unsubscribe(App *a, int64_t feed)
 {
-    EpisodeList list;
-    if (!storage_episodes(a->storage, feed, EPISODES_ALL, -1, 0, &list)) return false;
-    for (int i = 0; i < list.count; i++) delete_files(a, &list.items[i]);
-    episode_list_free(&list);
+    delete_files_of(a, feed);
     return storage_remove_feed(a->storage, feed);
 }
 

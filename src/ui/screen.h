@@ -1,0 +1,81 @@
+// What the pages of the app share: drawing, touch, lists and questions. Only for the files of this folder.
+#pragma once
+#include <3ds.h>
+#include <citro2d.h>
+#include "../page/page.h"
+#include "ui.h"
+
+enum { TOP_W = 400, LOW_W = 320, SCREEN_H = 240 };
+
+// ---- text.c ----
+enum { TEXT_LEFT, TEXT_CENTER, TEXT_RIGHT };
+typedef struct { uint16_t glyph; uint8_t face, look, px; int16_t x; int y; int16_t advance; bool rtl; int at; uint32_t color; } Glyph; // color: 0xRRGGBB or NO_COLOR; at: the byte in its run
+typedef struct { int kind, x, y, width, height; uint32_t color; } Mark; // lines
+typedef struct { Glyph *glyphs; int glyph_count, glyph_cap; Mark *marks; int mark_count, mark_cap; int width, height; } Layout;
+bool text_start(void);
+void text_stop(void);
+void text_frame(void);   // before drawing each frame, when the GPU is idle
+bool text_crowded(void); // some letters found no room: draw once more
+Layout layout_make(const Page *page, int width, int px);
+void layout_free(Layout *layout);
+void layout_draw(const Layout *layout, int x, int y, int top, int bottom, uint32_t ink, bool dark);
+// One line of interface text, cut with "..." when it is too long. Returns its width.
+int label(const char *text, int x, int y, int px, uint32_t color, bool bold, int align, int max_width);
+int label_width(const char *text, int px, bool bold);
+void label_middle(const char *text, int x, int y, int px, uint32_t color, bool bold); // around this point
+
+// ---- screen.c ----
+typedef struct { uint32_t paper, panel, line, ink, faint, accent, good, star; } Theme;
+extern Theme t;
+extern bool dark;
+extern C3D_RenderTarget *top_target, *low_target;
+extern u32 down, held;
+extern bool touching, tapped, dragged, leaving; // leaving: the HOME menu or the power button asked us to stop
+extern int tx, ty, start_x, start_y, last_y;
+extern int awake; // how many more pictures to draw
+
+void set_theme(bool night);
+bool tick(void);  // one turn of a screen's loop; false when the program must end
+bool begin(void); // starts the upper screen. false when nothing changed: the last picture stays and the battery rests
+void lower(void); // goes on with the lower one
+void end(void);
+void fresh(void); // a page opens or comes back: draw it, and forget the touch that led here
+void box(int x, int y, int w, int h, uint32_t c);
+void panel(int x, int y, int w, int h, uint32_t c); // with cut corners
+bool inside(int x, int y, int w, int h, int px, int py);
+bool hit(int x, int y, int w, int h);
+bool button(int x, int y, int w, int h, const char *text, uint32_t color, uint32_t ink);
+bool quiet_button(int x, int y, int w, int h, const char *text);
+
+typedef struct { int at, scroll; } List; // rows of one height that move with the buttons and the pen
+int list_move(List *list, int count, int row, int y, int room); // the row that was tapped or chosen with A, or -1
+
+// ---- keyboard.c ----
+typedef enum { TYPE_WORDS, TYPE_ADDRESS } TypeKind;
+bool type_text(const char *hint, char *text, size_t size, TypeKind kind); // false when they cancel
+
+// ---- dialogs.c ----
+int choose(const char *title, const char *const *options, int count, int at); // -1 when they go back
+bool sure(const char *title, const char *no, const char *yes);
+// Runs `action` in a second thread and shows how far it is; B cancels. Until it is over nothing else uses the library.
+typedef struct {
+    volatile bool cancelled, finished, progressed; // progressed: it uses work_progress, so it can be cancelled
+    volatile int done, total;  // KB of this feed; total 0: unknown
+    volatile int feed, feeds;  // of a refresh of all
+    void *argument;
+} Work;
+bool work_progress(void *work, int64_t done, int64_t total); // a NetProgress
+void work_run(const char *title, void (*action)(Work *work), void *argument, Work *work);
+const char *report_text(const AppReport *report); // what went wrong, for the listener
+
+// ---- the pages ----
+typedef struct { App *app; Storage *storage; int text_size; } Ui;
+extern Ui ui;
+void feeds_page(void);
+typedef struct { const char *title; int64_t feed; EpisodeFilter filter; const char *words; } EpisodeSource; // words: a search
+void episodes_page(const EpisodeSource *source);
+void notes_page(int64_t episode);
+int notes_px(void);
+void refresh_all(void);
+void day_text(int64_t time, char *out, size_t size);
+void length_text(int seconds, char *out, size_t size);

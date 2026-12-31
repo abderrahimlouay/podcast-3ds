@@ -10,8 +10,11 @@ ALLOWED = {
     "net": {"model"},
     "app": {"model", "parser", "storage", "net"},
     "platform": {"model"},
+    "page": set(),
+    "ui": {"model", "page", "storage", "net", "app"},
+    "main.c": {"app", "platform", "ui"},
 }
-CONSOLE_ONLY = {"ui", "platform"}  # the only modules that may include <3ds.h>
+CONSOLE_ONLY = {"ui", "platform", "main.c"}  # the only modules that may include <3ds.h>
 
 root = pathlib.Path(__file__).resolve().parent.parent / "src"
 wrong = []

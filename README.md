@@ -2,7 +2,7 @@
 
 A podcast app for the Nintendo 3DS, in the spirit of [AntennaPod](https://github.com/AntennaPod/AntennaPod): subscribe to any feed, download or stream episodes, keep a queue, and go on where you stopped. No account, no server in between.
 
-**Status: early work.** There is no app to install yet. Phases 1 and 2 of 7 are done: reading feeds, keeping the library, and the network.
+**Status: early work.** You can subscribe, refresh and read the show notes, but **not listen yet**: the player is phase 4 of 7. There is nothing to download here so far; build it as described below.
 
 - [How the code is organised](docs/ARCHITECTURE.md)
 - [The phases, and what each one brings](docs/ROADMAP.md)
@@ -22,7 +22,9 @@ build-pc/podcast my-library episodes
 build-pc/podcast my-library download 1
 ```
 
-`build.sh` makes `build-3ds/podcast-probe.3dsx`, which measures the Wi-Fi and HTTPS of a console. It uses the feeds in `/3ds/podcast/feeds.txt`, one address on each line, or its own three, and writes `/3ds/podcast/probe.txt`.
+`build.sh` makes the app, `build-3ds/podcast-3ds.3dsx`. Copy it to `/3ds` on the SD card and start it from the Homebrew Launcher. It keeps its library in `/3ds/podcast`; an OPML file placed there can be imported.
+
+It also makes `build-3ds/podcast-probe.3dsx`, which measures the Wi-Fi and HTTPS of a console. It uses the feeds in `/3ds/podcast/feeds.txt`, one address on each line, or one of its own, takes about two minutes, and writes `/3ds/podcast/probe.txt`.
 
 To compare the feed reader with Python's on feeds of your own:
 
@@ -32,7 +34,7 @@ python3 tests/check_feeds.py build-pc/feed_dump my-feed.xml
 
 ## Credits
 
-Written from scratch in C; no code comes from AntennaPod, whose features and module names were the model. [SQLite](https://sqlite.org) is in `third_party` (public domain). Network: curl, Mbed TLS and zlib. `romfs/cacert.pem` is Mozilla's list of certificate authorities, [as published by curl](https://curl.se/docs/caextract.html) (MPL 2.0).
+Written from scratch in C; no code comes from AntennaPod, whose features and module names were the model. [SQLite](https://sqlite.org) is in `third_party` (public domain). Network: curl, Mbed TLS and zlib. Text: [HarfBuzz](https://harfbuzz.github.io) in `third_party`, FreeType, FriBidi, and the Noto and DejaVu fonts; their licences are in `licenses`. The text drawing and the keyboard come from my other app, [Kioku](https://github.com/abderrahimlouay/kioku-3ds). `romfs/cacert.pem` is Mozilla's list of certificate authorities, [as published by curl](https://curl.se/docs/caextract.html) (MPL 2.0).
 
 The app's own code is under the [MIT licence](LICENSE).
 

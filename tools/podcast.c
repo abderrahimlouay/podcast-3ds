@@ -60,7 +60,7 @@ int main(int argc, char **argv)
         storage_feeds(app_storage(app), &list);
         for (int i = 0; i < list.count; i++) printf("%lld\t%d\t%s\t%s\n", (long long)list.items[i].id, list.items[i].unplayed, list.items[i].title ? list.items[i].title : "", list.items[i].url);
         feed_list_free(&list);
-    } else if (!strcmp(command, "refresh")) printf("%d new\n", app_refresh_all(app, each, &result));
+    } else if (!strcmp(command, "refresh")) printf("%d new\n", app_refresh_all(app, (AppProgress){ 0 }, each, &result));
     else if (!strcmp(command, "episodes")) {
         EpisodeList list;
         storage_episodes(app_storage(app), value ? atoll(value) : 0, EPISODES_ALL, 30, 0, &list);

@@ -24,7 +24,7 @@ AppReport app_subscribe(App *app, const char *address, AppProgress progress); //
 AppReport app_refresh(App *app, int64_t feed, AppProgress progress);
 // All subscriptions. `each` is called after every one, and can stop it with false.
 typedef bool AppEach(void *user, const AppReport *report, int done, int total);
-int app_refresh_all(App *app, AppEach *each, void *user); // new episodes
+int app_refresh_all(App *app, AppProgress progress, AppEach *each, void *user); // new episodes
 
 AppReport app_download(App *app, int64_t episode, AppProgress progress); // goes on where the last call stopped
 bool app_delete_download(App *app, int64_t episode);
