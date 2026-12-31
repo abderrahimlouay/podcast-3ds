@@ -11,10 +11,16 @@ option(SANITIZE "Stop at memory errors (PC only)" OFF)
 
 add_library(sqlite STATIC third_party/sqlite/sqlite3.c)
 target_include_directories(sqlite PUBLIC third_party/sqlite)
-target_compile_definitions(sqlite PRIVATE SQLITE_THREADSAFE=0 SQLITE_OMIT_WAL SQLITE_OMIT_LOAD_EXTENSION
+set(SQLITE_OPTIONS SQLITE_THREADSAFE=0 SQLITE_OMIT_WAL SQLITE_OMIT_LOAD_EXTENSION
     SQLITE_DEFAULT_MEMSTATUS=0 SQLITE_TEMP_STORE=3 SQLITE_OMIT_DEPRECATED SQLITE_MAX_EXPR_DEPTH=0)
+target_compile_definitions(sqlite PRIVATE ${SQLITE_OPTIONS})
 if(NINTENDO_3DS)
-    target_compile_definitions(sqlite PRIVATE SQLITE_OS_OTHER=1) # the console's file access comes with the app
+    target_compile_definitions(sqlite PRIVATE SQLITE_OS_OTHER=1) # the console's file access is in src/platform/sd.c
+else()
+    add_library(sqlite_sd STATIC third_party/sqlite/sqlite3.c) # the same as on the console, for tests/sd_test.c
+    target_include_directories(sqlite_sd PUBLIC third_party/sqlite)
+    target_compile_definitions(sqlite_sd PRIVATE ${SQLITE_OPTIONS} SQLITE_OS_OTHER=1)
+    target_compile_options(sqlite_sd PRIVATE -w)
 endif()
 target_compile_options(sqlite PRIVATE -w)
 
@@ -61,6 +67,8 @@ else()
     add_executable(core_test tests/core_test.c)
     target_compile_options(core_test PRIVATE -Wall)
     target_link_libraries(core_test parser storage m)
+    add_executable(sd_test tests/sd_test.c src/storage/storage.c)
+    target_link_libraries(sd_test model sqlite_sd m)
     add_executable(podcast tools/podcast.c)
     target_compile_options(podcast PRIVATE -Wall)
     target_link_libraries(podcast app m)

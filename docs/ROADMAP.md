@@ -3,7 +3,7 @@
 Each phase ends with something that works and is tested, and is pushed on its own.
 
 - [x] **1. Feeds and library.** Read RSS, Atom and OPML; keep subscriptions, episodes, queue, positions and settings. *Tested on a PC.*
-- [x] **2. Network.** HTTPS downloads that can stop and go on, "only if something is new" requests, refresh of all subscriptions, a command-line program for the PC. *Tested on a PC with a server that misbehaves on purpose; HTTPS also in the Azahar emulator. Not measured on a real console yet.*
+- [x] **2. Network.** HTTPS downloads that can stop and go on, "only if something is new" requests, refresh of all subscriptions, a command-line program for the PC. *Tested on a PC with a server that misbehaves on purpose; and measured on an Old 3DS, see below.*
 - [ ] **3. Screens.** Subscriptions, episodes, show notes, adding a feed with the keyboard, Arabic text. *Done when a feed can be added, refreshed and browsed on the 3DS.*
 - [ ] **4. Player.** MP3 first, then AAC (`.m4a`) and Opus; play, pause, skip, speed, going on where you stopped, playing with the lid closed. *Done when an episode plays from start to end on an Old 3DS.*
 - [ ] **5. Downloads and queue.** Download list with progress, playing while it downloads, the queue, deleting what was played, free space. *Done when a queue plays by itself.*
@@ -14,8 +14,22 @@ Each phase ends with something that works and is tested, and is pushed on its ow
 
 | Risk | Phase | If it fails |
 |---|---|---|
-| HTTPS speed on the Old 3DS. Certificates work; in the emulator a new connection takes 2 to 5 seconds and a kept one 0.7 | 2, 3 | Download first instead of streaming |
+| Wi-Fi and HTTPS while decoding at the same time. Alone they are fast enough, see below | 4, 5 | Download first instead of streaming |
 | Decoding AAC and changing speed at 268 MHz | 4 | MP3 only, or fixed speeds |
 | Sound and Wi-Fi with the lid closed | 4 | Play downloaded files only with the lid closed |
+
+## Measured on an Old 3DS
+
+One run of `podcast-probe` over Wi-Fi, 2026-12-31.
+
+| What | Result |
+|---|---|
+| New HTTPS connection, to the first byte | 3.5 s; a kept one 0.17 s |
+| Expired, wrong-name and self-signed certificates | all refused |
+| Subscribing to a feed of 155 to 364 episodes | 19 to 36 s, of which 3 to 10 s for the library |
+| Downloading an episode | 65 KB/s; a 128 kbit/s MP3 plays 16 KB/s |
+| Memory in use after three feeds | 3.5 MB |
+
+To look into: connecting takes 1.00 s after the name is found, and once 10.01 s. Numbers this round suggest that something waits for a timer instead of the network.
 
 Not planned: synchronisation with other apps, video podcasts.

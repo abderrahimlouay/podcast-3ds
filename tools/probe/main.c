@@ -2,7 +2,9 @@
 // Shows the result and writes it to /3ds/podcast/probe.txt. Not part of the app.
 #include "../../src/app/app.h"
 #include <3ds.h>
+#include <errno.h>
 #include <malloc.h>
+#include <sqlite3.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +12,7 @@
 #include <sys/stat.h>
 
 #define FOLDER "sdmc:/3ds/podcast/probe"
+u32 __stacksize__ = 256 * 1024; // the usual 32 KB is little for SQLite and TLS
 static FILE *log_file;
 static u64 started, first_byte, last_byte;
 static int64_t bytes, limit;
@@ -25,6 +28,8 @@ static void say(const char *format, ...)
     va_end(b);
     gfxFlushBuffers();
 }
+
+static void on_sqlite(void *user, int code, const char *message) { (void)user; say(" sqlite %d, errno %d: %s\n", code, errno, message); }
 
 static bool progress(void *user, int64_t done, int64_t total)
 {
@@ -79,8 +84,9 @@ int main(void)
     APT_CheckNew3DS(&new_3ds);
     say("%s\n", new_3ds ? "yes" : "no");
 
+    sqlite3_config(SQLITE_CONFIG_LOG, on_sqlite, NULL);
     App *app = app_open(FOLDER, "romfs:/cacert.pem");
-    if (!app) say("the library cannot be opened\n");
+    if (!app) say("the library or the certificates cannot be opened\n");
     else {
         FeedList old;
         if (storage_feeds(app_storage(app), &old)) {

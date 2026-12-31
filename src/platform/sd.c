@@ -15,8 +15,16 @@ static int sd_close(sqlite3_file *f) { return close(FD(f)) ? SQLITE_IOERR_CLOSE 
 static int sd_read(sqlite3_file *f, void *out, int n, sqlite3_int64 at)
 {
     int done = 0;
-    if (lseek(FD(f), at, SEEK_SET) == at)
-        for (int got; done < n && (got = read(FD(f), (char *)out + done, n - done)) != 0; done += got) if (got < 0) return SQLITE_IOERR_READ;
+    struct stat s;
+    if (fstat(FD(f), &s)) return SQLITE_IOERR_READ;
+    if (at < s.st_size) { // the console gives an error for reading past the end, and SQLite does that with a new file
+        if (lseek(FD(f), at, SEEK_SET) != at) return SQLITE_IOERR_READ;
+        for (int got; done < n && at + done < s.st_size; done += got) {
+            got = read(FD(f), (char *)out + done, n - done);
+            if (got < 0) return SQLITE_IOERR_READ;
+            if (!got) break;
+        }
+    }
     if (done == n) return SQLITE_OK;
     memset((char *)out + done, 0, n - done);
     return SQLITE_IOERR_SHORT_READ;
