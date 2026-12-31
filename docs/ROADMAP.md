@@ -4,7 +4,7 @@ Each phase ends with something that works and is tested, and is pushed on its ow
 
 - [x] **1. Feeds and library.** Read RSS, Atom and OPML; keep subscriptions, episodes, queue, positions and settings. *Tested on a PC.*
 - [x] **2. Network.** HTTPS downloads that can stop and go on, "only if something is new" requests, refresh of all subscriptions, a command-line program for the PC. *Tested on a PC with a server that misbehaves on purpose; and measured on an Old 3DS, see below.*
-- [ ] **3. Screens.** Subscriptions, episodes, show notes, adding a feed with the keyboard, Arabic text. *Written, and tried in the Azahar emulator. Done when a feed can be added, refreshed and browsed on a real 3DS.*
+- [x] **3. Screens.** Subscriptions, episodes, show notes, adding a feed with the keyboard, Arabic text. *Tried in the Azahar emulator and on an Old 3DS.*
 - [ ] **4. Player.** MP3 first, then AAC (`.m4a`) and Opus; play, pause, skip, speed, going on where you stopped, playing with the lid closed. *Done when an episode plays from start to end on an Old 3DS.*
 - [ ] **5. Downloads and queue.** Download list with progress, playing while it downloads, the queue, deleting what was played, free space. *Done when a queue plays by itself.*
 - [ ] **6. Discover and comfort.** Search for podcasts, cover pictures, chapters, sleep timer, statistics, menus in English, French and Arabic.
@@ -20,18 +20,21 @@ Each phase ends with something that works and is tested, and is pushed on its ow
 
 ## Measured on an Old 3DS
 
-One run of `podcast-probe` over Wi-Fi, 2026-12-31.
+Three runs of `podcast-probe` over Wi-Fi, 2026-12-31. The second was a bad moment: most connections lost their first packet.
 
-| What | Result |
-|---|---|
-| New HTTPS connection, to the first byte | 3.5 s; a kept one 0.17 s |
-| Expired, wrong-name and self-signed certificates | all refused |
-| Subscribing to a feed of 155 to 364 episodes | 19 to 36 s, of which 3 to 10 s for the library |
-| Downloading an episode | 65 KB/s; a 128 kbit/s MP3 plays 16 KB/s |
-| Memory in use after three feeds | 3.5 MB |
+| What | 1 | 2 | 3 |
+|---|---|---|---|
+| Opening a connection, without the secure part | 1.00 s | 0.43 s | 0.24 s |
+| New HTTPS connection, to the first byte | 3.5 s | 3.9 s | 5.3 s |
+| A connection that is kept | 0.17 s | 0.47 s | 0.32 s |
+| Subscribing to a feed of 299 episodes | 22 s | 32 s | 8 s |
+| Downloading audio | 65 KB/s | 15 and 36 KB/s | 42 and 134 KB/s |
 
-Connecting took 1.00 s after the name was found: curl waits up to a second at a time, and the console's `poll()` seems not to wake up when a connection opens. `net` now waits 10 ms at a time instead. In a second run the same server took 0.43 s.
+A 128 kbit/s MP3 plays 16 KB/s. Expired, wrong-name and self-signed certificates were refused every time. The SD card writes 3 MB/s and is not what limits a download. The app used 2 to 4 MB of memory.
 
-That second run was slower in everything else: downloads of 15 and 36 KB/s, and four of six connections took about 3, 9 or 21 s more. Those are the moments at which a lost first packet is sent again, so the Wi-Fi was probably losing packets; it is not proven that the change has no part in it. A receive buffer of 64 KB was tried once and got no connection, so the system's own stays. The SD card writes 3 MB/s and is not what limits a download.
+- **The one-second wait** of the first run was curl's: it waits up to a second at a time, and the console's `poll()` seems not to wake up when a connection opens. `net` waits 10 ms at a time instead.
+- **Lost packets** cost 3, 9 or 21 s when it is the first one of a connection. The player must survive such pauses.
+- **A receive buffer of 64 KB** (`SO_RCVBUF`) got no connection, twice. Leave the system's.
+- **The secure part takes 2 to 5 s**, so keep connections open.
 
 Not planned: synchronisation with other apps, video podcasts.

@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef NET_MBEDTLS // the 3DS
@@ -27,7 +26,6 @@ enum { MAX_PATH = 512 };
 struct Net {
     CURL *curl;
     CURLM *multi; // holds the open connections
-    int receive_buffer;
     char *certificates;
 #ifdef NET_MBEDTLS
     mbedtls_x509_crt authorities;
@@ -79,16 +77,6 @@ void net_answer_clear(NetAnswer *a)
 {
     free(a->etag); free(a->modified); free(a->type); free(a->moved_to);
     *a = (NetAnswer){ 0 };
-}
-
-void net_set_receive_buffer(Net *n, int bytes) { n->receive_buffer = bytes; }
-
-static int on_socket(void *net, curl_socket_t socket, curlsocktype purpose)
-{
-    int bytes = ((Net *)net)->receive_buffer;
-    (void)purpose;
-    if (bytes) setsockopt(socket, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof bytes); // when refused, the system's stays
-    return CURL_SOCKOPT_OK;
 }
 
 static CURLcode transfer(Net *n)
@@ -267,8 +255,6 @@ static NetResult perform(Net *n, Transfer *t, const char *if_range, bool compres
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, on_progress);
     curl_easy_setopt(c, CURLOPT_XFERINFODATA, t);
-    curl_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, on_socket);
-    curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, n);
 #ifdef NET_MBEDTLS
     curl_easy_setopt(c, CURLOPT_CAINFO, NULL);
     curl_easy_setopt(c, CURLOPT_SSL_CTX_FUNCTION, use_authorities);
