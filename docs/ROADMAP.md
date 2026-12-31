@@ -30,6 +30,8 @@ One run of `podcast-probe` over Wi-Fi, 2026-12-31.
 | Downloading an episode | 65 KB/s; a 128 kbit/s MP3 plays 16 KB/s |
 | Memory in use after three feeds | 3.5 MB |
 
-Connecting took 1.00 s after the name was found, and once 10.01 s: curl waits up to a second at a time, and the console's `poll()` seems not to wake up when a connection opens. `net` now waits 10 ms at a time instead; to be measured again.
+Connecting took 1.00 s after the name was found: curl waits up to a second at a time, and the console's `poll()` seems not to wake up when a connection opens. `net` now waits 10 ms at a time instead. In a second run the same server took 0.43 s.
+
+That second run was slower in everything else: downloads of 15 and 36 KB/s, and four of six connections took about 3, 9 or 21 s more. Those are the moments at which a lost first packet is sent again, so the Wi-Fi was probably losing packets; it is not proven that the change has no part in it. A receive buffer of 64 KB was tried once and got no connection, so the system's own stays. The SD card writes 3 MB/s and is not what limits a download.
 
 Not planned: synchronisation with other apps, video podcasts.
