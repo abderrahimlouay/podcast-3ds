@@ -12,6 +12,7 @@ u32 down, held;
 bool touching, tapped, dragged;
 int tx, ty, start_x, start_y, last_y;
 int awake = 3;
+bool came_back;
 bool leaving; // the HOME menu or the power button asked us to stop
 
 static u32 rgba(uint32_t c, int alpha) { return C2D_Color32(c >> 16, c >> 8 & 255, c & 255, alpha); }
@@ -33,6 +34,12 @@ bool tick(void)
     hidScanInput();
     down = hidKeysDown(); held = hidKeysHeld();
     u32 up = hidKeysUp();
+    if (came_back) { // until everything is released
+        came_back = held != 0;
+        down = held = up = 0;
+        touching = tapped = false;
+        awake = 3;
+    }
     tapped = false;
     if (down & KEY_TOUCH) {
         touchPosition p; hidTouchRead(&p);

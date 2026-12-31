@@ -32,6 +32,6 @@ void player_set_speed(double speed); // 0.5 to 3; also for the files opened late
 double player_position(void); // of what is heard now
 double player_duration(void);
 bool player_ended(void);
-typedef struct { int load, gaps; } PlayerHealth; // percent of the processor for decoding; times the sound ran out
+typedef struct { int load, gaps, slowest; } PlayerHealth; // percent of the processor for decoding; times the sound ran out; ms to get the sound chip
 PlayerHealth player_health(void);
 const char *player_doing(void); // for the watch

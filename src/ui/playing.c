@@ -32,8 +32,8 @@ static void health(const char *when) // to see how hard the console has to work;
     PlayerHealth h = player_health();
     FILE *f = fopen("sdmc:/3ds/podcast/player.txt", "a");
     if (!f) return;
-    fprintf(f, "%lld %s, episode %lld at %d s of %d: load %d%%, gaps %d, lid %s, speed %d%%\n", (long long)time(NULL), when, (long long)now.id,
-        (int)player_position(), (int)player_duration(), h.load, h.gaps, platform_lid_closed() ? "closed" : "open", playing_speed());
+    fprintf(f, "%lld %s, episode %lld at %d s of %d: load %d%%, gaps %d, chip %d ms, lid %s, speed %d%%\n", (long long)time(NULL), when, (long long)now.id,
+        (int)player_position(), (int)player_duration(), h.load, h.gaps, h.slowest, platform_lid_closed() ? "closed" : "open", playing_speed());
     fclose(f);
 }
 
@@ -50,10 +50,12 @@ static void save(void)
 
 static void sound(bool on) // keeps the console awake for as long as it plays
 {
-    if (on != now.sounding) platform_awake(on);
+    const bool before = now.sounding;
+    if (on && !before) platform_awake(true);
     now.sounding = on;
     platform_doing("starting or stopping the sound");
     player_pause(!on);
+    if (!on && before) platform_awake(false); // after the pause: it may fall asleep now
     platform_doing("in a page");
     awake = 3;
 }

@@ -4,7 +4,7 @@
 Ui ui;
 
 static aptHookCookie cookie;
-static void hook(APT_HookType type, void *unused) { (void)unused; if (type == APTHOOK_ONRESTORE || type == APTHOOK_ONWAKEUP) awake = 3; }
+static void hook(APT_HookType type, void *unused) { (void)unused; if (type == APTHOOK_ONRESTORE || type == APTHOOK_ONWAKEUP) { awake = 3; came_back = true; } }
 
 bool ui_start(void)
 {

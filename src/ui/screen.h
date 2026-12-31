@@ -32,6 +32,7 @@ extern C3D_RenderTarget *top_target, *low_target;
 extern u32 down, held;
 extern bool touching, tapped, dragged, leaving; // leaving: the HOME menu or the power button asked us to stop
 extern int tx, ty, start_x, start_y, last_y;
+extern bool came_back; // from the HOME menu: the button that opened us again is not for the page
 extern int awake; // how many more pictures to draw
 
 void set_theme(bool night);
