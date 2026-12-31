@@ -37,6 +37,6 @@ A 128 kbit/s MP3 plays 16 KB/s. Expired, wrong-name and self-signed certificates
 - **A receive buffer of 64 KB** (`SO_RCVBUF`) got no connection, twice. Leave the system's.
 - **The secure part takes 2 to 5 s**, so keep connections open.
 
-While the app is used, each played episode adds a line to `/3ds/podcast/player.txt`: how much of the processor decoding took, and how often the sound ran out.
+While the app is used, the player adds a line to `/3ds/podcast/player.txt` every 30 seconds, and when it is opened, paused and closed: how much of the processor decoding took, and how often the sound ran out.
 
 Not planned: synchronisation with other apps, video podcasts.

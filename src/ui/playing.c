@@ -16,11 +16,22 @@ int64_t playing_feed(void) { return now.feed; }
 const char *playing_title(void) { return now.title; }
 const char *playing_podcast(void) { return now.podcast; }
 
+static void health(const char *when) // to see how hard the console has to work; written as it plays, or a frozen console would leave nothing
+{
+    PlayerHealth h = player_health();
+    FILE *f = fopen("sdmc:/3ds/podcast/player.txt", "a");
+    if (!f) return;
+    fprintf(f, "%lld %s, episode %lld at %d s of %d: load %d%%, gaps %d, lid %s\n", (long long)time(NULL), when, (long long)now.id,
+        (int)player_position(), (int)player_duration(), h.load, h.gaps, platform_lid_closed() ? "closed" : "open");
+    fclose(f);
+}
+
 static void save(void)
 {
     if (!now.id || !player_is_open()) return;
     now.position = (int)player_position();
     if (now.position == now.saved) return;
+    health(now.sounding ? "playing" : "paused");
     if (app_listened(ui.app, now.id, now.position, (int)(player_duration() + .5), time(NULL))) now.saved = now.position;
 }
 
@@ -36,12 +47,10 @@ void playing_close(void)
 {
     if (now.sounding) sound(false);
     if (!library_busy) save();
-    if (player_is_open()) {
-        PlayerHealth h = player_health();
-        FILE *f = fopen("sdmc:/3ds/podcast/player.txt", "a"); // to see how hard the console has to work
-        if (f) { fprintf(f, "%.60s: load %d%%, gaps %d, at %d s of %d\n", now.title, h.load, h.gaps, now.position, (int)player_duration()); fclose(f); }
-    }
+    const bool open = player_is_open();
+    if (open) health("closing");
     player_close();
+    if (open) health("closed");
     memset(&now, 0, sizeof now);
 }
 
@@ -81,6 +90,7 @@ bool playing_start(int64_t id)
         snprintf(text, sizeof text, "%lld", (long long)id);
         storage_set_setting(ui.storage, "playing", text);
         sound(true);
+        health("opened");
         return true;
     }
     if (r == PLAYER_NO_FILE) { storage_set_file(ui.storage, id, NULL); memset(&now, 0, sizeof now); }
