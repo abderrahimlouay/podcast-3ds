@@ -1,8 +1,25 @@
 # Podcast 3DS
 
-A podcast app for the Nintendo 3DS, in the spirit of [AntennaPod](https://github.com/AntennaPod/AntennaPod): subscribe to any feed, download or stream episodes, keep a queue, and go on where you stopped. No account, no server in between.
+A podcast app for the Nintendo 3DS, in the spirit of [AntennaPod](https://github.com/AntennaPod/AntennaPod): subscribe to any feed, download or stream episodes, keep a queue, and go on where you stopped. No account, no server in between; only the search by name asks Apple's podcast directory.
 
-**Status: early work.** You can subscribe, refresh, read the show notes, download episodes in the background, queue them and play them at another speed, when they are MP3, AAC (`.m4a`) or Opus. The player and the queue, phases 4 and 5 of 7, are being tried on the console. There is nothing to download here so far; build it as described below.
+![The podcasts, the player, and the Arabic interface](docs/img/readme.png)
+
+- **Find podcasts by name**, add them by address, or import them from another app (OPML)
+- **Play at once** while the episode loads, or download it; downloads survive a lost connection and go on in the background
+- **Player** with chapters, 0.75x to 2.5x at the same pitch, a sleep timer, and a queue that plays by itself
+- MP3, AAC (`.m4a`) and Opus; covers and show notes; statistics of your listening
+- Menus in **English, French and Arabic**, from right to left where that is right; light and dark
+
+**Status:** version 0.9. On an Old 3DS, downloading, playing MP3 and the HOME menu are tested; streaming, the closed lid, AAC, Opus and the version for the HOME menu are tested in an emulator only.
+
+## Installing
+
+`./build.sh && ./build-cia.sh` makes both versions:
+
+- `build-3ds/podcast-3ds.cia`: install it with FBI; the app appears in the HOME menu.
+- `build-3ds/podcast-3ds.3dsx`: copy it to `/3ds` on the SD card and start it from the Homebrew Launcher.
+
+Sound needs the file `/3ds/dspfirm.cdc`, which the program DSP1 makes once from your own console. Everything the app keeps is in `/3ds/podcast` on the SD card.
 
 - [How the code is organised](docs/ARCHITECTURE.md)
 - [The phases, and what each one brings](docs/ROADMAP.md)
@@ -12,6 +29,7 @@ A podcast app for the Nintendo 3DS, in the spirit of [AntennaPod](https://github
 ```sh
 ./test.sh    # tests on the PC: CMake, GCC, Python 3, ffmpeg, libcurl4-openssl-dev, libopusfile-dev, libpng-dev, libjpeg-dev and libjpeg-progs
 ./build.sh   # for the 3DS: Docker
+./build-cia.sh   # packs it for the HOME menu; gets makerom and bannertool once
 ```
 
 `test.sh` also builds the app without screens, to try on a PC:
@@ -22,9 +40,7 @@ build-pc/podcast my-library episodes
 build-pc/podcast my-library download 1
 ```
 
-`build.sh` makes the app, `build-3ds/podcast-3ds.3dsx`. Copy it to `/3ds` on the SD card and start it from the Homebrew Launcher. It keeps its library in `/3ds/podcast`; an OPML file placed there can be imported.
-
-It also makes `build-3ds/podcast-probe.3dsx`, which measures the Wi-Fi and HTTPS of a console. It uses the feeds in `/3ds/podcast/feeds.txt`, one address on each line, or one of its own, takes about two minutes, and writes `/3ds/podcast/probe.txt`.
+`build.sh` also makes `build-3ds/podcast-probe.3dsx`, which measures the Wi-Fi and HTTPS of a console. It uses the feeds in `/3ds/podcast/feeds.txt`, one address on each line, or one of its own, takes about two minutes, and writes `/3ds/podcast/probe.txt`.
 
 To compare the feed reader with Python's on feeds of your own:
 
@@ -38,7 +54,7 @@ Written from scratch in C; no code comes from AntennaPod, whose features and mod
 
 The app's own code is under the [MIT licence](LICENSE).
 
-Not affiliated with AntennaPod or Nintendo.
+The picture of the console on the website is a template by NintenToadArt. Not affiliated with AntennaPod, Apple or Nintendo.
 
 ## Font
 
