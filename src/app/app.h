@@ -1,0 +1,34 @@
+// What the listener can do. Joins net, parser and storage, and has the rules; it draws nothing.
+#pragma once
+#include "../model/model.h"
+#include "../net/net.h"
+#include "../storage/storage.h"
+
+typedef struct App App;
+App *app_open(const char *folder, const char *certificates); // the library and the downloads live there. NULL: cannot be used
+void app_close(App *app);
+Storage *app_storage(App *app); // to read lists and to change what needs no network
+
+typedef enum { APP_OK, APP_NOTHING_NEW, APP_NOT_A_FEED, APP_NETWORK, APP_STORAGE, APP_UNKNOWN } AppResult;
+typedef struct {
+    AppResult result;
+    NetResult net;      // the reason when result is APP_NETWORK
+    int64_t feed;
+    int added;          // new episodes
+    char message[160];  // for the log, in English
+} AppReport;
+
+typedef struct { NetProgress *progress; void *user; } AppProgress; // progress can be NULL
+
+AppReport app_subscribe(App *app, const char *address, AppProgress progress); // when it is there already: a refresh
+AppReport app_refresh(App *app, int64_t feed, AppProgress progress);
+// All subscriptions. `each` is called after every one, and can stop it with false.
+typedef bool AppEach(void *user, const AppReport *report, int done, int total);
+int app_refresh_all(App *app, AppEach *each, void *user); // new episodes
+
+AppReport app_download(App *app, int64_t episode, AppProgress progress); // goes on where the last call stopped
+bool app_delete_download(App *app, int64_t episode);
+bool app_unsubscribe(App *app, int64_t feed); // with its downloads
+
+int app_import_opml(App *app, const char *path); // adds the subscriptions, without refreshing them. How many are new; -1: not OPML
+bool app_export_opml(App *app, const char *path);

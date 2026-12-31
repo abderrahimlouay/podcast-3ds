@@ -190,8 +190,11 @@ SaveResult storage_save_episode(Storage *s, const Episode *e)
     // Some publishers change every guid when they move. The same audio is then the same episode.
     if (!id) id = number(s, 0, "SELECT id FROM episode WHERE feed_id = ? AND audio_url = ?", "lt", e->feed_id, e->audio_url);
     if (id) // the player's own duration stays when the feed gives none
-        return run(s, "UPDATE episode SET guid = ?, title = ?, notes = ?, link = ?, audio_url = ?, audio_type = ?, image_url = ?, chapters_url = ?,"
-            " published = ?, audio_size = ?, duration = CASE WHEN ?11 > 0 THEN ?11 ELSE duration END WHERE id = ?12", "ttttttttllil",
+        return run(s, "UPDATE episode SET guid = ?1, title = ?2, notes = ?3, link = ?4, audio_url = ?5, audio_type = ?6, image_url = ?7, chapters_url = ?8,"
+            " published = ?9, audio_size = ?10, duration = CASE WHEN ?11 > 0 THEN ?11 ELSE duration END WHERE id = ?12"
+            " AND (guid, title, notes, link, audio_url, audio_type, image_url, chapters_url, published, audio_size, CASE WHEN ?11 > 0 THEN duration ELSE 0 END)"
+            " IS NOT (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, max(?11, 0))", // most did not change: spare the SD card
+            "ttttttttllil",
             e->guid, e->title, e->notes, e->link, e->audio_url, e->audio_type, e->image_url, e->chapters_url,
             e->published, e->audio_size, e->duration, id) ? SAVE_KNOWN : SAVE_FAILED;
     return run(s, "INSERT INTO episode (feed_id, guid, title, notes, link, audio_url, audio_type, image_url, chapters_url,"

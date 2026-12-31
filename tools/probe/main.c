@@ -1,0 +1,131 @@
+// Runs on the 3DS: subscribes to real feeds and downloads for a while, to measure what the console and its Wi-Fi can do.
+// Shows the result and writes it to /3ds/podcast/probe.txt. Not part of the app.
+#include "../../src/app/app.h"
+#include <3ds.h>
+#include <malloc.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#define FOLDER "sdmc:/3ds/podcast/probe"
+static FILE *log_file;
+static u64 started, first_byte, last_byte;
+static int64_t bytes, limit;
+
+static void say(const char *format, ...)
+{
+    va_list a, b;
+    va_start(a, format);
+    va_copy(b, a);
+    vprintf(format, a);
+    if (log_file) { vfprintf(log_file, format, b); fflush(log_file); }
+    va_end(a);
+    va_end(b);
+    gfxFlushBuffers();
+}
+
+static bool progress(void *user, int64_t done, int64_t total)
+{
+    (void)user; (void)total;
+    if (done > 0) {
+        if (!first_byte) first_byte = osGetTime();
+        if (done != bytes) last_byte = osGetTime();
+    }
+    bytes = done;
+    hidScanInput();
+    return !(hidKeysHeld() & KEY_B) && !(limit && done >= limit);
+}
+
+static void watch(void) { started = osGetTime(); first_byte = last_byte = 0; bytes = 0; }
+static int kbs(int64_t n, u64 ms) { return ms ? (int)(n * 1000 / 1024 / (int64_t)ms) : 0; }
+
+static void connection(Net *net, const char *address)
+{
+    NetAnswer a;
+    NetResult result = net_get(net, &(NetRequest){ .url = address }, FOLDER "/test.tmp", &a);
+    say(" %d (%d) name %d, connected %d, secure %d, answer %d ms\n", result, a.status, a.found_ms, a.connected_ms, a.secured_ms, a.answered_ms);
+    if (*a.message) say("  %s\n", a.message);
+    net_answer_clear(&a);
+    remove(FOLDER "/test.tmp");
+}
+
+static void feed(App *app, const char *address)
+{
+    say("%s\n", address);
+    watch();
+    AppReport r = app_subscribe(app, address, (AppProgress){ progress, NULL });
+    u64 end = osGetTime();
+    say(" result %d/%d %s\n", r.result, r.net, r.message);
+    if (first_byte) say(" %d episodes, %d KB. first byte %d ms,\n receive %d ms (%d KB/s), library %d ms\n", r.added, (int)(bytes / 1024),
+        (int)(first_byte - started), (int)(last_byte - first_byte), kbs(bytes, last_byte - first_byte), (int)(end - last_byte));
+    struct mallinfo m = mallinfo();
+    say(" memory in use %d KB\n", (int)(m.uordblks / 1024));
+}
+
+int main(void)
+{
+    gfxInitDefault();
+    consoleInit(GFX_TOP, NULL);
+    mkdir("sdmc:/3ds", 0777);
+    mkdir("sdmc:/3ds/podcast", 0777);
+    log_file = fopen("sdmc:/3ds/podcast/probe.txt", "w");
+    u32 *memory = memalign(0x1000, 0x100000);
+    Result network = memory ? socInit(memory, 0x100000) : -1;
+    romfsInit();
+    say("Podcast 3DS, network test. Hold B to skip.\nnetwork %08lX, New 3DS: ", network);
+    bool new_3ds = false;
+    APT_CheckNew3DS(&new_3ds);
+    say("%s\n", new_3ds ? "yes" : "no");
+
+    App *app = app_open(FOLDER, "romfs:/cacert.pem");
+    if (!app) say("the library cannot be opened\n");
+    else {
+        FeedList old;
+        if (storage_feeds(app_storage(app), &old)) {
+            for (int i = 0; i < old.count; i++) app_unsubscribe(app, old.items[i].id);
+            feed_list_free(&old);
+        }
+        u64 before = osGetTime();
+        Net *net = net_new("romfs:/cacert.pem");
+        say("Connections (start %d ms): new, kept, three that must fail (3)\n", (int)(osGetTime() - before));
+        connection(net, "https://example.com/");
+        connection(net, "https://example.com/");
+        connection(net, "https://expired.badssl.com/");
+        connection(net, "https://wrong.host.badssl.com/");
+        connection(net, "https://self-signed.badssl.com/");
+        net_free(net);
+        static char line[1024]; // one address on each line; the first episode of the first feed is downloaded
+        FILE *list = fopen("sdmc:/3ds/podcast/feeds.txt", "r");
+        if (!list) list = fopen("romfs:/feeds.txt", "r");
+        while (list && aptMainLoop() && fgets(line, sizeof line, list)) {
+            line[strcspn(line, "\r\n")] = 0;
+            if (*line) feed(app, line);
+        }
+        if (list) fclose(list);
+        EpisodeList episodes;
+        if (storage_episodes(app_storage(app), 0, EPISODES_ALL, 1, 0, &episodes) && episodes.count) {
+            say("Download: %s\n", episodes.items[0].audio_type ? episodes.items[0].audio_type : "?");
+            limit = 4 << 20;
+            watch();
+            AppReport r = app_download(app, episodes.items[0].id, (AppProgress){ progress, NULL });
+            say(" result %d/%d %s\n %d KB, first byte %d ms, %d KB/s\n", r.result, r.net, r.message, (int)(bytes / 1024),
+                first_byte ? (int)(first_byte - started) : -1, kbs(bytes, last_byte - first_byte));
+            app_delete_download(app, episodes.items[0].id);
+        }
+        episode_list_free(&episodes);
+        app_close(app);
+    }
+    say("Finished. START leaves.\n");
+    if (log_file) fclose(log_file);
+    while (aptMainLoop()) {
+        gspWaitForVBlank();
+        hidScanInput();
+        if (hidKeysDown() & KEY_START) break;
+    }
+    romfsExit();
+    socExit();
+    gfxExit();
+    return 0;
+}

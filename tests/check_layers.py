@@ -7,6 +7,9 @@ ALLOWED = {
     "model": set(),
     "parser": {"model"},
     "storage": {"model"},
+    "net": {"model"},
+    "app": {"model", "parser", "storage", "net"},
+    "platform": {"model"},
 }
 CONSOLE_ONLY = {"ui", "platform"}  # the only modules that may include <3ds.h>
 

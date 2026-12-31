@@ -1,0 +1,324 @@
+#include "app.h"
+#include "../parser/feed_parser.h"
+#include "../parser/opml.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+enum { MAX_PATH = 512, MAX_FEED = 64 << 20, MAX_OPML = 8 << 20 };
+struct App { char folder[256]; Storage *storage; Net *net; };
+
+App *app_open(const char *folder, const char *certificates)
+{
+    char path[MAX_PATH];
+    App *a = calloc(1, sizeof *a);
+    if (!a || snprintf(a->folder, sizeof a->folder, "%s", folder) >= (int)sizeof a->folder) { free(a); return NULL; }
+    mkdir(folder, 0777);
+    snprintf(path, sizeof path, "%s/episodes", folder);
+    mkdir(path, 0777);
+    snprintf(path, sizeof path, "%s/library.db", folder);
+    a->storage = storage_open(path);
+    a->net = net_new(certificates);
+    if (a->storage && a->net) return a;
+    app_close(a);
+    return NULL;
+}
+
+void app_close(App *a)
+{
+    if (!a) return;
+    storage_close(a->storage);
+    net_free(a->net);
+    free(a);
+}
+
+Storage *app_storage(App *a) { return a->storage; }
+
+static AppReport report(AppResult result, int64_t feed, const char *message)
+{
+    AppReport r = { .result = result, .feed = feed };
+    snprintf(r.message, sizeof r.message, "%s", message ? message : "");
+    return r;
+}
+
+// ---- Feeds ----
+
+// What people type or paste, as an address. false: cannot be one.
+static bool clean_address(const char *text, char *out, size_t size)
+{
+    static const char *const others[] = { "feed://", "itpc://", "pcast://", "podcast://" };
+    while (*text && (unsigned char)*text <= ' ') text++;
+    size_t length = strlen(text);
+    while (length && (unsigned char)text[length - 1] <= ' ') length--;
+    if (length > 5 && !strncasecmp(text, "feed:http", 9)) { text += 5; length -= 5; }
+    const char *scheme = "";
+    if (strncasecmp(text, "http://", 7) && strncasecmp(text, "https://", 8)) {
+        scheme = "https://";
+        for (size_t i = 0; i < sizeof others / sizeof *others; i++) {
+            size_t n = strlen(others[i]);
+            if (!strncasecmp(text, others[i], n)) { text += n; length -= n; scheme = "http://"; break; } // these stand for http
+        }
+    }
+    for (size_t i = 0; i < length; i++) if ((unsigned char)text[i] <= ' ') return false;
+    return length > 3 && memchr(text, '.', length) && snprintf(out, size, "%s%.*s", scheme, (int)length, text) < (int)size;
+}
+
+typedef struct { App *app; int64_t feed; bool first; int added; bool failed; } Saving;
+
+static void save(void *user, Episode *e)
+{
+    Saving *s = user;
+    if (s->failed) return;
+    e->feed_id = s->feed;
+    e->is_new = !s->first; // a new subscription does not bring hundreds of "new" episodes
+    SaveResult result = storage_save_episode(s->app->storage, e);
+    s->added += result == SAVE_ADDED;
+    s->failed = result == SAVE_FAILED;
+}
+
+typedef enum { READ_OK, READ_NOT_A_FEED, READ_STORAGE } ReadResult;
+
+// Reads a downloaded feed into the library. The caller has begun a transaction.
+static ReadResult read_feed(Saving *s, const char *path, Feed *known, const NetAnswer *answer)
+{
+    static char block[16 << 10];
+    size_t length;
+    FILE *file = fopen(path, "rb");
+    FeedParser *p = feed_parser_new(save, s);
+    bool ok = file && p;
+    while (ok && (length = fread(block, 1, sizeof block, file)) > 0) ok = feed_parser_write(p, block, length);
+    ok = ok && feed_parser_finish(p);
+    ReadResult result = !ok ? READ_NOT_A_FEED : s->failed ? READ_STORAGE : READ_OK;
+    if (result == READ_OK) {
+        Feed *f = feed_parser_feed(p);
+        f->id = known->id;
+        f->refreshed = time(NULL);
+        if (feed_parser_whole(p)) { // otherwise ask for all of it again next time
+            text_set(&f->etag, answer->etag);
+            text_set(&f->modified, answer->modified);
+        }
+        if (!storage_update_feed(s->app->storage, f)) result = READ_STORAGE;
+        text_set(&known->new_url, f->new_url);
+    }
+    feed_parser_free(p);
+    if (file) fclose(file);
+    return result;
+}
+
+static void ignore(void *user, Episode *e) { (void)user; (void)e; }
+
+// A feed that says it moved is only followed when there is a feed at the new address.
+static bool is_feed_at(App *a, const char *address, const char *path)
+{
+    static char block[16 << 10];
+    NetAnswer answer;
+    size_t length;
+    bool ok = net_get(a->net, &(NetRequest){ .url = address, .max_size = MAX_FEED }, path, &answer) == NET_OK;
+    net_answer_clear(&answer);
+    FILE *file = ok ? fopen(path, "rb") : NULL;
+    FeedParser *p = file ? feed_parser_new(ignore, NULL) : NULL;
+    ok = p != NULL;
+    while (ok && (length = fread(block, 1, sizeof block, file)) > 0) ok = feed_parser_write(p, block, length);
+    ok = ok && feed_parser_finish(p);
+    feed_parser_free(p);
+    if (file) fclose(file);
+    return ok;
+}
+
+static void follow(App *a, const Feed *f, const char *moved, bool sure, const char *path)
+{
+    char address[1024];
+    if (!moved || !strcmp(moved, f->url) || !clean_address(moved, address, sizeof address)) return;
+    if (sure || is_feed_at(a, address, path)) storage_move_feed(a->storage, f->id, address); // refused when it is a subscription already
+}
+
+static AppReport refresh(App *a, Feed *f, AppProgress progress)
+{
+    char path[MAX_PATH];
+    snprintf(path, sizeof path, "%s/feed.tmp", a->folder);
+    NetAnswer answer;
+    // Downloaded completely first: the library is then changed in one short moment, or not at all.
+    NetResult net = net_get(a->net, &(NetRequest){ .url = f->url, .etag = f->etag, .modified = f->modified, .max_size = MAX_FEED,
+        .progress = progress.progress, .user = progress.user }, path, &answer);
+    AppReport r = report(net == NET_OK ? APP_OK : net == NET_NOT_MODIFIED ? APP_NOTHING_NEW : APP_NETWORK, f->id, answer.message);
+    r.net = net;
+    if (net == NET_OK) {
+        Saving s = { .app = a, .feed = f->id, .first = f->refreshed == 0 };
+        ReadResult read = storage_begin(a->storage) ? read_feed(&s, path, f, &answer) : READ_STORAGE;
+        if (read == READ_OK && !storage_commit(a->storage)) read = READ_STORAGE;
+        if (read == READ_STORAGE) r = report(APP_STORAGE, f->id, storage_error(a->storage));
+        if (read == READ_NOT_A_FEED) r = report(APP_NOT_A_FEED, f->id, answer.type);
+        storage_rollback(a->storage);
+        if (read == READ_OK) {
+            r.added = s.added;
+            if (f->new_url) follow(a, f, f->new_url, answer.moved_to && !strcmp(answer.moved_to, f->new_url), path);
+            else follow(a, f, answer.moved_to, true, path);
+        }
+        unlink(path);
+    }
+    net_answer_clear(&answer);
+    return r;
+}
+
+AppReport app_refresh(App *a, int64_t id, AppProgress progress)
+{
+    Feed f;
+    if (!storage_feed(a->storage, id, &f)) return report(APP_UNKNOWN, id, "no such subscription");
+    AppReport r = refresh(a, &f, progress);
+    feed_clear(&f);
+    return r;
+}
+
+AppReport app_subscribe(App *a, const char *text, AppProgress progress)
+{
+    char address[1024];
+    if (!clean_address(text, address, sizeof address)) return report(APP_NOT_A_FEED, 0, "not an address");
+    int64_t id = storage_add_feed(a->storage, address, NULL);
+    if (!id) return report(APP_STORAGE, 0, storage_error(a->storage));
+    AppReport r = app_refresh(a, id, progress);
+    if (r.result != APP_OK && r.result != APP_NOTHING_NEW) { // never read: do not keep it
+        Feed f;
+        if (storage_feed(a->storage, id, &f) && !f.refreshed) { storage_remove_feed(a->storage, id); r.feed = 0; }
+        feed_clear(&f);
+    }
+    return r;
+}
+
+int app_refresh_all(App *a, AppEach *each, void *user)
+{
+    FeedList list;
+    int added = 0;
+    if (!storage_feeds(a->storage, &list)) return 0;
+    for (int i = 0; i < list.count; i++) {
+        AppReport r = refresh(a, &list.items[i], (AppProgress){ 0 });
+        added += r.added;
+        if (each && !each(user, &r, i + 1, list.count)) break;
+    }
+    feed_list_free(&list);
+    return added;
+}
+
+// ---- Downloads ----
+
+static const char *ending(const Episode *e)
+{
+    static const struct { const char *type, *ending; } known[] = {
+        { "audio/mpeg", ".mp3" }, { "audio/mp3", ".mp3" }, { "audio/mp4", ".m4a" }, { "audio/x-m4a", ".m4a" }, { "audio/m4a", ".m4a" },
+        { "audio/aac", ".aac" }, { "audio/ogg", ".ogg" }, { "audio/opus", ".opus" }, { "audio/flac", ".flac" }, { "audio/wav", ".wav" } };
+    for (size_t i = 0; e->audio_type && i < sizeof known / sizeof *known; i++)
+        if (!strncasecmp(e->audio_type, known[i].type, strlen(known[i].type))) return known[i].ending;
+    size_t length = strcspn(e->audio_url, "?#");
+    for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
+        size_t n = strlen(known[i].ending);
+        if (length > n && !strncasecmp(e->audio_url + length - n, known[i].ending, n)) return known[i].ending;
+    }
+    return ".mp3";
+}
+
+// Named by number: titles can hold what the SD card cannot.
+static void episode_path(const App *a, const Episode *e, char *path)
+{
+    snprintf(path, MAX_PATH, "%s/episodes/%lld%s", a->folder, (long long)e->id, ending(e));
+}
+
+AppReport app_download(App *a, int64_t id, AppProgress progress)
+{
+    Episode e;
+    char path[MAX_PATH];
+    if (!storage_episode(a->storage, id, &e)) return report(APP_UNKNOWN, 0, "no such episode");
+    AppReport r = report(APP_OK, e.feed_id, NULL);
+    if (!e.file || access(e.file, F_OK)) {
+        episode_path(a, &e, path);
+        NetAnswer answer;
+        NetResult net = net_download(a->net, &(NetRequest){ .url = e.audio_url, .progress = progress.progress, .user = progress.user }, path, &answer);
+        if (net != NET_OK) { r = report(APP_NETWORK, e.feed_id, answer.message); r.net = net; }
+        else if (answer.type && !strncasecmp(answer.type, "text/html", 9)) { // the sign-in page of a hotspot, for example
+            unlink(path);
+            r = report(APP_NETWORK, e.feed_id, "a web page instead of audio");
+            r.net = NET_REFUSED;
+        } else if (!storage_set_file(a->storage, id, path)) r = report(APP_STORAGE, e.feed_id, storage_error(a->storage));
+        net_answer_clear(&answer);
+    }
+    episode_clear(&e);
+    return r;
+}
+
+static void delete_files(const App *a, const Episode *e)
+{
+    char path[MAX_PATH];
+    episode_path(a, e, path);
+    net_forget(path);
+    if (e->file) unlink(e->file);
+}
+
+bool app_delete_download(App *a, int64_t id)
+{
+    Episode e;
+    if (!storage_episode(a->storage, id, &e)) return false;
+    delete_files(a, &e);
+    episode_clear(&e);
+    return storage_set_file(a->storage, id, NULL);
+}
+
+bool app_unsubscribe(App *a, int64_t feed)
+{
+    EpisodeList list;
+    if (!storage_episodes(a->storage, feed, EPISODES_ALL, -1, 0, &list)) return false;
+    for (int i = 0; i < list.count; i++) delete_files(a, &list.items[i]);
+    episode_list_free(&list);
+    return storage_remove_feed(a->storage, feed);
+}
+
+// ---- OPML ----
+
+typedef struct { Storage *storage; } Importing;
+static void import_one(void *user, const char *url, const char *title)
+{
+    char address[1024];
+    if (clean_address(url, address, sizeof address)) storage_add_feed(((Importing *)user)->storage, address, title);
+}
+
+static int feed_count(App *a)
+{
+    FeedList list;
+    if (!storage_feeds(a->storage, &list)) return 0;
+    int n = list.count;
+    feed_list_free(&list);
+    return n;
+}
+
+int app_import_opml(App *a, const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    char *data = NULL;
+    long size = -1;
+    if (file && !fseek(file, 0, SEEK_END)) size = ftell(file);
+    if (size > 0 && size <= MAX_OPML) data = malloc((size_t)size);
+    if (data) { rewind(file); size = (long)fread(data, 1, (size_t)size, file); }
+    if (file) fclose(file);
+    int added = -1;
+    if (data && storage_begin(a->storage)) {
+        int before = feed_count(a);
+        bool ok = opml_read(data, (size_t)size, import_one, &(Importing){ .storage = a->storage });
+        if (ok) added = feed_count(a) - before;
+        if (!ok) storage_rollback(a->storage);
+        else if (!storage_commit(a->storage)) added = -1;
+    }
+    free(data);
+    return added;
+}
+
+bool app_export_opml(App *a, const char *path)
+{
+    FeedList list;
+    if (!storage_feeds(a->storage, &list)) return false;
+    FILE *file = fopen(path, "wb");
+    bool ok = file && opml_write(file, &list);
+    if (file && fclose(file)) ok = false;
+    feed_list_free(&list);
+    return ok;
+}

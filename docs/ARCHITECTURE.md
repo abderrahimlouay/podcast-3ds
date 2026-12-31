@@ -22,24 +22,30 @@ The app is a set of small modules, one folder each in `src`. Each does one job a
 | `model` | `Feed` and `Episode`: plain data | nothing | yes |
 | `parser` | Turns RSS, Atom and OPML text into the model | `model` | yes |
 | `storage` | Keeps subscriptions, episodes, queue and settings (SQLite) | `model` | yes |
-| `net` | HTTP requests and downloads | `model` | phase 2 |
+| `net` | HTTP requests and downloads | `model` | yes |
 | `playback` | Decodes audio, speed, seeking | `model` | phase 4 |
-| `app` | Joins the four above into actions. Has the rules, no drawing | all above | phase 2 |
-| `ui` | Shows what `app` says, tells it what was pressed | `app`, `model` | phase 3 |
-| `platform` | What only the console has | `model` | phase 3 |
+| `app` | Joins the modules above into actions. Has the rules, no drawing | all above | yes |
+| `ui` | Shows what `app` says, tells it what was pressed | `app`, `storage` to read lists, `model` | phase 3 |
+| `platform` | What only the console has: the SD card under SQLite so far | `model` | begun |
 
 ## Rules
 
 1. **A module never includes one beside or above it.** `parser` knows nothing about SQLite, `storage` nothing about XML. `tests/check_layers.py` checks this on every test run.
 2. **Only `ui` and `platform` may include `<3ds.h>`.** Everything else also runs on a PC, where it is tested with memory checks.
 3. **The header is the documentation.** To use a module, reading its `.h` is enough.
-4. **Data passes in pieces.** The app has 64 MB for everything and a feed can be over 10 MB, so feeds are read while they download and episodes are handed over one at a time.
+4. **Data passes in pieces.** The app has 64 MB for everything and a feed can be over 10 MB, so feeds go to a file first, are read in pieces, and episodes are handed over one at a time.
 5. **Strings are UTF-8 and owned by their struct.** `feed_clear` and `episode_clear` free them; `NULL` means unknown.
 6. **A refresh never touches what the listener did.** Position, played, favourite and downloads are changed only by the `storage_set_...` functions.
 
 ## What happens in a refresh
 
-`app` asks `net` for the feed → `net` gives pieces of text → `parser` gives episodes, one by one → `storage` adds or updates each, in one transaction → `ui` is told that the list changed.
+`app` asks `net` for the feed, with the mark of the last answer → `net` puts it in a file, or says that nothing is new → `parser` gives its episodes, one by one → `storage` adds or updates each, in one transaction → `ui` is told that the list changed. If anything fails, the library stays as it was.
+
+## What happens in a download
+
+The audio arrives in `episodes/12.mp3.part`, with the server's mark of that file in `12.mp3.tag`. After a stop, only the rest is asked for, and only when the mark is still the same: many publishers change the advertisements, and two halves of different files must never be joined. When it is complete it is renamed to `12.mp3`.
+
+`net` waits until it is done, so the app will run it in a second thread. That thread has its own `Net`; the library is used by one thread at a time.
 
 ## Where to change what
 

@@ -1,0 +1,244 @@
+"""Runs the PC program against a server that behaves well and badly: check_net.py PODCAST_PROGRAM"""
+import gzip
+import http.server
+import os
+import pathlib
+import random
+import re
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+PROGRAM = os.path.abspath(sys.argv[1])
+work = pathlib.Path(tempfile.mkdtemp(prefix="podcast-net-"))
+checks = wrong = 0
+requests = []           # (path, headers)
+state = {"episodes": 2, "audio": random.Random(1).randbytes(3_000_000), "tag": '"v1"'}
+
+
+def check(condition, what):
+    global checks, wrong
+    checks += 1
+    if not condition:
+        wrong += 1
+        print("wrong:", what)
+
+
+def feed(count, extra="", port=0):
+    items = "".join(f"<item><title>Episode {i}</title><guid>g{i}</guid><pubDate>Wed, 0{i} Oct 2024 10:00:00 GMT</pubDate>"
+                    f"<enclosure url='http://127.0.0.1:{port}/audio{'' if i == 1 else i}' type='audio/mpeg'/></item>" for i in range(1, count + 1))
+    return f"<rss><channel><title>Test</title>{extra}{items}</channel></rss>".encode()
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def answer(self, status, body=b"", length=None, **headers):
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.send_header("Content-Length", str(len(body) if length is None else length))
+        self.end_headers()
+        self.wfile.write(body)
+        if length is not None:  # cut
+            self.wfile.flush()
+            self.connection.close()
+            self.close_connection = True
+
+    def do_GET(self):
+        try:
+            self.serve()
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+            self.close_connection = True
+
+    def serve(self):
+        requests.append((self.path, dict(self.headers)))
+        port = self.server.server_address[1]
+        path, asked = self.path, self.headers
+        audio, tag = state["audio"], state["tag"]
+        if path == "/feed":
+            tag = f'"{state["episodes"]}"'
+            if asked.get("If-None-Match") == tag:
+                return self.answer(304, ETag=tag)
+            return self.answer(200, feed(state["episodes"], port=port), ETag=tag)
+        if path == "/gzip":
+            return self.answer(200, gzip.compress(feed(2, port=port)), Content_Encoding="gzip")
+        if path in ("/good", "/new-home", "/new-home-2"):
+            return self.answer(200, feed(1, port=port))
+        if path == "/moved":
+            return self.answer(301, Location="/new-home")
+        if path == "/elsewhere":
+            return self.answer(302, Location="/good")
+        if path == "/mixed":
+            return self.answer(301, Location="/elsewhere")
+        if path in ("/says-moved", "/says-dead"):
+            to = "new-home-2" if path == "/says-moved" else "nothing"
+            return self.answer(200, feed(1, f"<itunes:new-feed-url>http://127.0.0.1:{port}/{to}</itunes:new-feed-url>", port))
+        if path == "/web":
+            return self.answer(200, b"<!DOCTYPE html><html><body>Sign in</body></html>", Content_Type="text/html")
+        if path == "/cut":
+            body = feed(5, port=port)
+            return self.answer(200, body[:len(body) // 2], length=len(body))
+        if path == "/file":
+            return self.answer(302, Location="file:///etc/passwd")
+        if path == "/loop":
+            return self.answer(302, Location="/loop")
+        if path == "/silent":
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"<rss>")
+            self.wfile.flush()
+            time.sleep(45)
+            self.close_connection = True
+            return None
+        if path == "/audio2":
+            return self.answer(200, b"<html>Sign in</html>", Content_Type="text/html; charset=utf-8")
+        if path == "/audio":
+            mode = state.get("mode", "good")
+            headers = {} if mode == "no tag" else {"ETag": tag}
+            asked_range = re.match(r"bytes=(\d+)-", asked.get("Range", ""))
+            if asked_range and mode != "no ranges" and (asked.get("If-Range") == tag or mode == "careless"):
+                start = int(asked_range[1])
+                if start >= len(audio):
+                    return self.answer(416, Content_Range=f"bytes */{len(audio)}")
+                return self.answer(206, audio[start:], Content_Range=f"bytes {start}-{len(audio) - 1}/{len(audio)}", **headers)
+            if mode == "cut":
+                state["mode"] = "good"
+                return self.answer(200, audio[:1_000_000], length=len(audio), **headers)
+            return self.answer(200, audio, Content_Type="audio/mpeg", **headers)
+        return self.answer(404, b"no")
+
+
+class Server(http.server.ThreadingHTTPServer):
+    def handle_error(self, *_):  # connections cut on purpose
+        pass
+
+
+def serve(certificate=None):
+    server = Server(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    if certificate:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server.server_address[1]
+
+
+def run(folder, *arguments, **environment):
+    result = subprocess.run([PROGRAM, str(work / folder), *map(str, arguments)], capture_output=True, text=True,
+                            env={**os.environ, "no_proxy": "*", **environment}, timeout=90)
+    if "Sanitizer" in result.stderr or "runtime error" in result.stderr:
+        check(False, result.stderr[-1500:])
+    return result.returncode, result.stdout
+
+
+port = serve()
+site = f"http://127.0.0.1:{port}"
+silent = {}
+waiting = threading.Thread(target=lambda: silent.update(start=time.time(), out=run("silent", "add", site + "/silent"), end=time.time()))
+waiting.start()
+
+# Subscribe and refresh
+code, out = run("a", "add", f"  feed://127.0.0.1:{port}/feed\n")
+check(code == 0 and "2 added" in out, f"subscribe: {out}")
+check("\tN" not in run("a", "episodes")[1], "episodes of a new subscription are not marked new")
+code, out = run("a", "refresh")
+check("nothing new" in out and requests[-1][1].get("If-None-Match") == '"2"', f"not modified: {out}")
+state["episodes"] = 3
+code, out = run("a", "refresh")
+check("1 new" in out and run("a", "episodes")[1].count("\tN") == 1, f"one new episode: {out}")
+check(run("a", "add", site + "/gzip")[1].count("2 added") == 1, "gzip")
+
+# Not feeds, not reachable
+for path, expected in {"/web": "not a feed", "/nothing": "refused", "/cut": "no connection", "/file": "refused", "/loop": "refused"}.items():
+    code, out = run("b", "add", site + path)
+    check(code and expected in out, f"{path}: {out}")
+code, out = run("b", "add", "http://127.0.0.1:1/feed")
+check(code and "no connection" in out, f"nobody there: {out}")
+for text in ("", "hello", "https://", "exa mple.org/feed", "ftp://example.org"):
+    check(run("b", "add", text)[0], f"not an address: {text!r}")
+check(run("b", "feeds")[1] == "", "what failed is not kept")
+
+# Moving
+for path, address in {"/moved": "/new-home", "/elsewhere": "/elsewhere", "/mixed": "/mixed", "/says-moved": "/new-home-2", "/says-dead": "/says-dead"}.items():
+    folder = "move" + path[1:]
+    run(folder, "add", site + path)
+    check(run(folder, "feeds")[1].strip().endswith(site + address), f"{path}: {run(folder, 'feeds')[1]}")
+
+# Downloads
+episode = next(line.split("\t")[0] for line in run("a", "episodes")[1].splitlines() if line.endswith("Episode 1"))
+target = work / "a/episodes" / f"{episode}.mp3"
+
+
+def download(what, resumed, **environment):
+    requests.clear()
+    code, out = run("a", "download", episode, **environment)
+    check(code == 0 and target.exists() and target.read_bytes() == state["audio"], f"{what}: {out}")
+    ranges = [r[1].get("Range") for r in requests if r[0] == "/audio"]
+    check(resumed == (ranges[-1] is not None), f"{what}: ranges {ranges}")
+    check([f.name for f in target.parent.iterdir()] == [target.name], f"{what}: leftovers")
+    check("D" in next(l for l in run("a", "episodes")[1].splitlines() if l.startswith(episode + "\t")).split("\t")[3], f"{what}: marked")
+    run("a", "delete", episode)
+    check(not target.exists(), f"{what}: deleted")
+
+
+def interrupted(mode="good"):
+    state["mode"] = mode
+    code, out = run("a", "download", episode, STOP_AFTER="1000000")
+    check(code and "cancelled" in out and not target.exists(), f"interrupted: {out}")
+    size = (target.parent / (target.name + ".part")).stat().st_size
+    check(1_000_000 <= size < 3_000_000, f"part of {size}")
+
+
+state["mode"] = "good"
+download("whole", False)
+interrupted(); download("goes on", True)
+interrupted(); state.update(audio=random.Random(2).randbytes(2_500_000), tag='"v2"'); download("changed meanwhile", True)
+interrupted(); state.update(audio=random.Random(3).randbytes(2_600_000), tag='"v3"', mode="careless"); download("changed, careless server", False)
+interrupted("no tag"); download("no way to compare", False)
+interrupted(); state["mode"] = "no ranges"; download("server without ranges", True)
+state["mode"] = "cut"
+code, out = run("a", "download", episode)
+check(code and "no connection" in out, f"connection cut: {out}")
+download("after the cut", True)
+interrupted()
+(target.parent / (target.name + ".part")).write_bytes(state["audio"])
+download("was complete already", True)
+page = next(line.split("\t")[0] for line in run("a", "episodes")[1].splitlines() if line.endswith("Episode 2"))
+check(run("a", "download", page)[0] and not list(target.parent.iterdir()), "a web page is not an episode")
+
+# Leaving, and OPML
+run("a", "download", episode)
+run("a", "export", work / "all.opml")
+check("2 imported" in run("c", "import", work / "all.opml")[1] and "0 imported" in run("c", "import", work / "all.opml")[1], "opml")
+check(run("c", "import", PROGRAM)[0], "not opml")
+check("4 new" not in run("c", "refresh")[1] and run("c", "episodes")[1].count("Episode") == 5, "refresh after import")
+for line in run("a", "feeds")[1].splitlines():
+    run("a", "remove", line.split("\t")[0])
+check(run("a", "feeds")[1] == "" and not list(target.parent.iterdir()), "unsubscribed, files gone")
+
+# HTTPS
+pem = work / "server.pem"
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=127.0.0.1", "-addext",
+                "subjectAltName=IP:127.0.0.1", "-keyout", work / "key.pem", "-out", work / "cert.pem"], check=True, capture_output=True)
+pem.write_bytes((work / "key.pem").read_bytes() + (work / "cert.pem").read_bytes())
+secure = f"https://127.0.0.1:{serve(pem)}/good"
+code, out = run("d", "add", secure)
+check(code and "not secure" in out and not run("d", "feeds")[1], f"unknown certificate: {out}")
+code, out = run("d", "add", secure, CERTIFICATES=str(work / "cert.pem"))
+check(code == 0 and "1 added" in out, f"known certificate: {out}")
+
+waiting.join()
+check("no connection" in silent["out"][1] and 25 < silent["end"] - silent["start"] < 44, f"silent server: {silent}")
+print(f"net: {checks} checks, {wrong} wrong")
+if not wrong:
+    subprocess.run(["find", work, "-delete"])
+sys.exit(bool(wrong))
