@@ -7,7 +7,7 @@ Each phase ends with something that works and is tested, and is pushed on its ow
 - [x] **3. Screens.** Subscriptions, episodes, show notes, adding a feed with the keyboard, Arabic text. *Tried in the Azahar emulator and on an Old 3DS.*
 - [ ] **4. Player.** MP3 first, then AAC (`.m4a`) and Opus; play, pause, skip, speed, going on where you stopped, playing with the lid closed. *All of it is written, and tried in the Azahar emulator. On an Old 3DS, MP3 played, also at 1.25x and after the HOME menu; playing with the lid closed, AAC and Opus are not tried there yet. Done when an episode plays from start to end on an Old 3DS.*
 - [ ] **5. Downloads and queue.** Downloads in the background with a list, playing meanwhile, the queue, deleting what was played, free space. *Written; a queue plays by itself in the Azahar emulator, also while another episode downloads. Not tried on an Old 3DS yet.*
-- [ ] **6. Discover and comfort.** Starting an episode before its download is complete; Search for podcasts, cover pictures, chapters, sleep timer, statistics, menus in English, French and Arabic. *So far: cover pictures and the new design (tabs, large covers, the Thmanyah font from the SD card), tried in the Azahar emulator.*
+- [ ] **6. Discover and comfort.** Starting an episode before its download is complete; Search for podcasts, cover pictures, chapters, sleep timer, statistics, menus in English, French and Arabic. *So far: listening while an episode downloads, cover pictures and the new design (tabs, large covers, the Thmanyah font from the SD card), tried in the Azahar emulator.*
 - [ ] **7. Release.** CIA for the HOME menu, icon, website, install guide.
 
 ## Open risks, to try early

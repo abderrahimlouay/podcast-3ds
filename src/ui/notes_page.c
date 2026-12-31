@@ -81,11 +81,12 @@ void notes_page(int64_t id, bool from_player)
         cover_draw(e.image_url, f.image_url, 12, 56, 72);
         char what[60], left_text[48] = "", size[48] = "";
         if (e.file) snprintf(what, sizeof what, playing_id() == id && playing_sounds() ? "Open the player (A)" : e.position ? "Go on playing (A)" : "Play (A)");
-        else if (error < 0) snprintf(what, sizeof what, "Download (A)");
-        else if (downloads_running() == id) snprintf(what, sizeof what, "Downloading, %d%% (A)", downloads_part());
-        else snprintf(what, sizeof what, error ? "Download failed (A)" : downloads_paused() ? "Download paused (A)" : "Download waits (A)");
-        main |= button(96, 56, 212, 72, what, e.file || error < 0 ? t.accent : t.panel, e.file || error < 0 ? t.on : t.ink);
-        if (e.played) snprintf(left_text, sizeof left_text, "Played");
+        else snprintf(what, sizeof what, playing_id() == id && playing_sounds() ? "Open the player (A)" : e.position ? "Go on, online (A)" : "Play online (A)");
+        main |= button(96, 56, 212, 72, what, t.accent, t.on);
+        if (!e.file && error >= 0) {
+            if (downloads_running() == id) snprintf(left_text, sizeof left_text, "Downloading, %d%%", downloads_part());
+            else snprintf(left_text, sizeof left_text, error ? "Download failed" : downloads_paused() ? "Download paused" : "Download waits");
+        } else if (e.played) snprintf(left_text, sizeof left_text, "Played");
         else if (e.position && e.duration > e.position) {
             char rest[24];
             length_text(e.duration - e.position, rest, sizeof rest);
@@ -94,11 +95,13 @@ void notes_page(int64_t id, bool from_player)
         if (e.audio_size > 1 << 20) snprintf(size, sizeof size, e.file ? "%d MB on the SD card" : "%d MB", (int)(e.audio_size >> 20));
         label(left_text, 12, 138, 14, t.accent, true, TEXT_LEFT, 0);
         label(size, LOW_W - 12, 138, 14, t.faint, false, TEXT_RIGHT, 0);
-        const int w = e.file ? 69 : 94, step = w + 7;
+        const int w = 69, step = w + 7;
         queue |= icon_button(12, 170, w, 58, ICON_QUEUE, queued ? "Queued" : "Queue", queued);
         star |= icon_button(12 + step, 170, w, 58, e.favorite ? ICON_STAR_FULL : ICON_STAR, "Favourite", e.favorite);
         played |= icon_button(12 + 2 * step, 170, w, 58, ICON_CHECK, "Played", e.played);
+        bool fetch = false;
         if (e.file) drop = icon_button(12 + 3 * step, 170, w, 58, ICON_DELETE, "Delete", false);
+        else fetch = icon_button(12 + 3 * step, 170, w, 58, ICON_DOWNLOAD, "Download", error >= 0);
         end();
         if (queue) {
             if (queued) storage_queue_remove(ui.storage, id);
@@ -106,8 +109,8 @@ void notes_page(int64_t id, bool from_player)
             queued = in_queue(id);
             awake = 3;
         }
-        if (main && !e.file) { if (error >= 0) downloads_page(); else downloads_add(id); }
-        else if (main && playing_start(id)) {
+        if (fetch) { if (error >= 0) downloads_page(); else downloads_add(id); }
+        if (main && playing_start(id)) {
             if (from_player) done = true; else { player_page(); reload(&e); queued = in_queue(id); fresh(); }
         } else if (main) reload(&e);
         if (drop && sure("Delete the file?", "No, keep it", "Yes, the episode stays")) {

@@ -1,7 +1,6 @@
 // MP3. dr_mp3 decodes single frames; finding them, the duration and seeking are here, because its own seeking
 // reads the file from the start, which takes the console minutes in a long episode.
 #include "decoder.h"
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define DR_MP3_IMPLEMENTATION
@@ -15,7 +14,7 @@ enum { BLOCK = 32 << 10, SECOND_LIMIT = 24 * 3600 };
 
 typedef struct {
     Audio audio;
-    FILE *file;
+    int64_t next;          // file offset behind data[filled]
     int64_t start, end;    // where the frames are in the file
     int64_t at;            // file offset of data[used]
     int used, filled;
@@ -59,7 +58,7 @@ static void go(Mp3 *a, int64_t offset)
 {
     int64_t inside = offset - a->at + a->used;
     if (inside >= 0 && inside <= a->filled) a->used = (int)inside; // it is in memory
-    else { fseek(a->file, (long)offset, SEEK_SET); a->used = a->filled = 0; }
+    else { a->next = offset; a->used = a->filled = 0; }
     a->at = offset;
 }
 
@@ -70,7 +69,9 @@ static bool have(Mp3 *a, int bytes) // at data + used
     a->filled -= a->used;
     a->used = 0;
     // Whole sectors: the SD card is much faster that way.
-    a->filled += (int)fread(a->data + a->filled, 1, (size_t)(BLOCK - a->filled) & ~(size_t)511, a->file);
+    const size_t got = stream_read(a->audio.stream, a->next, a->data + a->filled, (size_t)(BLOCK - a->filled) & ~(size_t)511);
+    a->filled += (int)got;
+    a->next += (int64_t)got;
     return a->filled >= bytes;
 }
 
@@ -87,6 +88,7 @@ static bool find(Mp3 *a, Frame *f)
         if (!have(a, f->size + 4)) continue;
         h = a->data + a->used;
         if (parse(h + f->size, &next) && kind(h + f->size) == kind(h)) return true;
+        if (a->frame_kind && !memcmp(h + f->size, "TAG", 3)) return true; // the end of a file that had not arrived when it was opened
         // A cut or damaged place: enough when it goes on from a frame we knew.
         if (a->frame_kind && a->at + f->size + 4 >= a->end) return true;
     }
@@ -191,30 +193,27 @@ static double position(const Audio *audio) { const Mp3 *a = (const Mp3 *)audio; 
 static void close_it(Audio *audio)
 {
     Mp3 *a = (Mp3 *)audio;
-    fclose(a->file);
     free(a->seen);
     free(a);
 }
 
-static const Decoder MP3 = { close_it, read_it, seek_it, position };
+static int64_t offset(const Audio *audio) { return ((const Mp3 *)audio)->at; }
 
-AudioResult mp3_open(const char *path, Audio **out)
+static const Decoder MP3 = { close_it, read_it, seek_it, position, offset };
+
+AudioResult mp3_open(Stream *stream, Audio **out)
 {
     Frame f;
     Mp3 *a = calloc(1, sizeof *a);
     *out = NULL;
     if (!a) return AUDIO_NO_MEMORY;
-    if (!(a->file = fopen(path, "rb"))) { free(a); return AUDIO_NO_FILE; }
     a->audio.decoder = &MP3;
-    setvbuf(a->file, NULL, _IONBF, 0); // we have a buffer
-    fseek(a->file, 0, SEEK_END);
-    a->end = ftell(a->file);
+    a->audio.stream = stream;
+    a->end = stream_size(stream);
     if (a->end > 128) {
         uint8_t tag[3];
-        fseek(a->file, (long)a->end - 128, SEEK_SET);
-        if (fread(tag, 1, 3, a->file) == 3 && !memcmp(tag, "TAG", 3)) a->end -= 128;
+        if (stream_read(stream, a->end - 128, tag, 3) == 3 && !memcmp(tag, "TAG", 3)) a->end -= 128;
     }
-    fseek(a->file, 0, SEEK_SET);
     skip_tags(a);
     int64_t search_end = a->end, sound = a->at, frames = 0;
     if (a->end > sound + (1 << 20)) a->end = sound + (1 << 20); // a video or a web page: do not search all of it

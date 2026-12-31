@@ -98,7 +98,9 @@ static CURLcode transfer(Net *n)
 typedef struct {
     const NetRequest *request;
     NetAnswer *answer;
-    FILE *file;
+    CURL *curl;
+    FILE *file;          // or
+    Stream *stream;
     const char *tag;      // what an earlier call was told the file is
     const char *tag_path; // where to note it, or NULL
     int64_t had;         // bytes from an earlier call
@@ -186,14 +188,18 @@ static size_t on_body(char *data, size_t size, size_t count, void *user)
         if (t->range_start != t->had || !t->tag || (tag && strcmp(tag, t->tag))) { t->wrong_range = true; return 0; }
     }
     if (status == 200 && t->had) { // the file changed, or the server cannot go on: from the beginning
-        rewind(t->file);
-        if (ftruncate(fileno(t->file), 0)) { t->disk_full = true; return 0; }
+        if (!stream_restart(t->stream)) { t->disk_full = true; return 0; }
         t->had = 0;
     }
     if (status == 200 && !t->got && t->tag_path) write_tag(t->tag_path, t->answer); // now: the battery can run out before the end
     t->got += (int64_t)length;
     if (t->request->max_size && t->had + t->got > t->request->max_size) { t->too_large = true; return 0; }
-    if (fwrite(data, 1, length, t->file) != length) { t->disk_full = true; return 0; }
+    if (t->stream && t->got == (int64_t)length) { // the first piece: how much will it be?
+        curl_off_t rest = 0;
+        curl_easy_getinfo(t->curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &rest);
+        stream_expect(t->stream, t->total ? t->total : rest > 0 ? t->had + rest : 0);
+    }
+    if (t->stream ? !stream_write(t->stream, data, length) : fwrite(data, 1, length, t->file) != length) { t->disk_full = true; return 0; }
     return length;
 }
 
@@ -232,7 +238,8 @@ static struct curl_slist *add_header(struct curl_slist *list, const char *name, 
 static NetResult perform(Net *n, Transfer *t, const char *if_range, bool compressed)
 {
     CURL *c = n->curl;
-    setvbuf(t->file, NULL, _IOFBF, 64 << 10); // the SD card is slow with small pieces
+    t->curl = c;
+    if (t->file) setvbuf(t->file, NULL, _IOFBF, 64 << 10); // the SD card is slow with small pieces
     char error[CURL_ERROR_SIZE] = "";
     char range[32];
     struct curl_slist *headers = NULL;
@@ -328,15 +335,16 @@ NetResult net_download(Net *n, const NetRequest *request, const char *path, NetA
     *answer = (NetAnswer){ 0 };
     if (!beside(part, path, ".part") || !beside(tag_path, path, ".tag")) { errno = ENAMETOOLONG; return no_file(answer, path); }
 
+    Stream *s = request->stream ? stream_hold(request->stream) : stream_new();
+    if (!s) { errno = ENOMEM; return no_file(answer, path); }
+    NetResult result;
     for (int attempt = 0; ; attempt++) {
         read_tag(tag_path, tag, sizeof tag);
-        bool go_on = *tag && !stat(part, &info) && info.st_size > 0;
-        Transfer t = { .request = request, .answer = answer, .file = fopen(part, go_on ? "ab" : "wb"), .tag = tag, .tag_path = tag_path,
-            .had = go_on ? info.st_size : 0 };
-        if (!t.file) return no_file(answer, part);
-        int64_t had = t.had;
-        NetResult result = perform(n, &t, tag, false);
-        if (fclose(t.file) && result == NET_OK) result = no_file(answer, part);
+        const int64_t had = *tag && !stat(part, &info) ? info.st_size : 0;
+        Transfer t = { .request = request, .answer = answer, .stream = s, .tag = tag, .tag_path = tag_path, .had = had };
+        if (!stream_begin(s, part, had)) { result = no_file(answer, part); break; }
+        result = perform(n, &t, tag, false);
+        if (!stream_pause(s) && result == NET_OK) result = no_file(answer, part);
         if (had && answer->status == 416 && t.total == had) result = NET_OK; // it was complete already
         else if (had && (answer->status == 416 || t.wrong_range) && attempt == 0) { // the pieces do not fit: once more from the beginning
             net_forget(path);
@@ -344,10 +352,10 @@ NetResult net_download(Net *n, const NetRequest *request, const char *path, NetA
             continue;
         }
         if (result == NET_REFUSED && !t.had && !t.got) net_forget(path);
-        if (result != NET_OK) return result;
-        unlink(path); // the 3DS does not rename onto a file
-        if (rename(part, path)) return no_file(answer, path);
-        unlink(tag_path);
-        return NET_OK;
+        if (result == NET_OK && !stream_finish(s, path)) result = no_file(answer, path);
+        if (result == NET_OK) unlink(tag_path);
+        break;
     }
+    stream_release(s);
+    return result;
 }

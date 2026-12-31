@@ -100,7 +100,9 @@ bool playing_start(int64_t episode); // or goes on
 void playing_toggle(void);
 void playing_seek(double seconds);
 void playing_close(void); // before its file is deleted
-bool playing_sounds(void);
+bool playing_sounds(void);  // or will, as soon as enough has arrived
+bool playing_loads(void);   // it waits for the network
+int playing_arrived(void);  // seconds that have arrived; -1: all of it
 int64_t playing_id(void), playing_feed(void); // 0: none
 int playing_position(void);
 int playing_length(void); // seconds, 0: unknown
@@ -115,6 +117,8 @@ void downloads_step(void);         // from tick
 void downloads_stop(void);         // at the end of the program
 void downloads_hold(bool on);      // from the thread of a long action; waits until nothing runs
 bool downloads_add(int64_t episode); // or tries it again
+bool downloads_first(int64_t episode); // before all others: someone listens to it while it arrives
+Stream *downloads_stream(int64_t episode); // what arrives of it. NULL: it did not begin yet
 void downloads_remove(int64_t episode); // with its file
 void downloads_pause(bool on);
 bool downloads_paused(void);

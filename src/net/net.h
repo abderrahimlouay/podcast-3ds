@@ -1,5 +1,6 @@
 // HTTP and HTTPS. Every call waits until it is done: the app runs them in a second thread.
 #pragma once
+#include "../stream/stream.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -28,6 +29,7 @@ typedef struct {
     int64_t max_size;            // 0: no limit
     NetProgress *progress;       // or NULL
     void *user;
+    Stream *stream;              // for net_download: someone reads the file while it arrives. Or NULL
 } NetRequest;
 
 typedef struct {

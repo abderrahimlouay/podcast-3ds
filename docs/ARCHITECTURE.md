@@ -22,13 +22,14 @@ The app is a set of small modules, one folder each in `src`. Each does one job a
 | `model` | `Feed` and `Episode`: plain data | nothing | yes |
 | `parser` | Turns RSS, Atom and OPML text into the model | `model` | yes |
 | `storage` | Keeps subscriptions, episodes, queue and settings (SQLite) | `model` | yes |
-| `net` | HTTP requests and downloads | `model` | yes |
-| `playback` | Reads an audio file as samples, with seeking: MP3, AAC in MP4, Opus. `stretch` plays them faster or slower at the same pitch | `model` | yes |
+| `net` | HTTP requests and downloads | `model`, `stream` | yes |
+| `playback` | Reads an audio file as samples, with seeking: MP3, AAC in MP4, Opus. `stretch` plays them faster or slower at the same pitch | `model`, `stream` | yes |
 | `picture` | Turns a cover (JPEG, PNG) of any size into two small squares | nothing | yes |
+| `stream` | A file that the network writes while the player reads it, through one handle | nothing | yes |
 | `app` | Joins the modules above into actions. Has the rules, no drawing | all above | yes |
 | `page` | Turns show notes (HTML) into pieces of styled text | nothing | yes |
 | `ui` | Shows what `app` says, tells it what was pressed | `app`, `net` for its results, `storage` to read lists and set marks, `page`, `platform`, `model` | yes |
-| `platform` | What only the console has: the SD card under SQLite, the Wi-Fi, the lid, and the player with its thread and the sound chip | `model`, `playback` | yes |
+| `platform` | What only the console has: the SD card under SQLite, the Wi-Fi, the lid, and the player with its thread and the sound chip | `model`, `playback`, `stream` | yes |
 
 ## Rules
 

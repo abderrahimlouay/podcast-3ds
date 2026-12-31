@@ -278,8 +278,8 @@ AppReport app_transfer_run(Net *net, const AppTransfer *t, AppProgress progress)
 {
     NetAnswer answer;
     AppReport r = report(APP_OK, t->feed, NULL);
-    if (t->image && access(t->image_path, F_OK)) app_picture_fetch(net, t->image, t->image_path, (AppProgress){ 0 }); // it goes on without
-    NetResult result = net_download(net, &(NetRequest){ .url = t->url, .progress = progress.progress, .user = progress.user }, t->path, &answer);
+    if (t->image && !t->at_once && access(t->image_path, F_OK)) app_picture_fetch(net, t->image, t->image_path, (AppProgress){ 0 }); // it goes on without
+    NetResult result = net_download(net, &(NetRequest){ .url = t->url, .progress = progress.progress, .user = progress.user, .stream = t->stream }, t->path, &answer);
     if (result != NET_OK) { r = report(APP_NETWORK, t->feed, answer.message); r.net = result; }
     else if (answer.type && !strncasecmp(answer.type, "text/html", 9)) { // the sign-in page of a hotspot, for example
         unlink(t->path);

@@ -18,6 +18,8 @@ static struct {
     u64 again;                // ms: not before this
     u64 since; int from;      // to know the speed
 } d;
+static Stream *stream;        // of the download that ran last: whoever listens reads from it
+static int64_t streamed, first; // its episode; and the one that someone waits for
 static char wanted[512], picture[512]; // covers: the next one, and the one that is fetched now
 static char picture_path[512];
 static bool picture_ok;
@@ -76,6 +78,21 @@ static void start_picture(void)
     if (!begin_thread()) { cover_arrived(picture, false); *picture = 0; }
 }
 
+Stream *downloads_stream(int64_t id) { return streamed == id ? stream : NULL; }
+
+bool downloads_first(int64_t id) // someone wants to listen to it now
+{
+    if (!storage_download_add(ui.storage, id)) return false;
+    first = id;
+    paused = false;
+    *wanted = 0;
+    if (d.job.episode == id) d.tries = 0;
+    if (d.thread && downloads_running() != id) d.cancel = true; // it goes on afterwards
+    d.again = 0;
+    changed();
+    return true;
+}
+
 static void start(int64_t id)
 {
     AppTransfer job;
@@ -91,6 +108,13 @@ static void start(int64_t id)
     }
     if (d.job.episode != id) d.tries = d.before = 0;
     d.job = job;
+    if (streamed != id) { // the same one goes on where it was, also for the listener
+        stream_release(stream);
+        stream = stream_new();
+        streamed = stream ? id : 0;
+    }
+    d.job.stream = stream;
+    d.job.at_once = first == id;
     if (!begin_thread()) { app_transfer_end(ui.app, &d.job, (AppReport){ .result = APP_NETWORK }); d.again = osGetTime() + 10000; }
     changed();
 }
@@ -108,7 +132,7 @@ static void finish(void) // the thread is over
     }
     const int64_t id = d.job.episode;
     AppReport r = app_transfer_end(ui.app, &d.job, d.report);
-    if (r.result == APP_OK) { storage_download_remove(ui.storage, id); finished = id; }
+    if (r.result == APP_OK) { storage_download_remove(ui.storage, id); finished = id; if (first == id) first = 0; }
     else if (r.result == APP_NETWORK && r.net == NET_CANCELLED) {} // it stays in the list
     else if (r.result == APP_NETWORK && r.net == NET_NO_CONNECTION && (d.done > d.before || d.tries < TRIES)) { // the Wi-Fi of the console has gaps
         d.tries = d.done > d.before ? 1 : d.tries + 1;
@@ -132,9 +156,10 @@ void downloads_step(void) // from tick
         }
         look = false;
     }
-    if (!d.thread && !on_hold && *wanted) start_picture(); // takes seconds, a download minutes
+    if (!d.thread && !on_hold && *wanted && !first) start_picture(); // takes seconds, a download minutes
     if (!d.thread && !paused && !on_hold && waiting && osGetTime() >= d.again) {
-        if ((next = storage_download_next(ui.storage))) start(next); else look = true;
+        if (first && storage_download_error(ui.storage, first)) first = 0; // it failed, or is not wanted any more
+        if ((next = first ? first : storage_download_next(ui.storage))) start(next); else look = true;
     }
     const bool on = downloads_running() || (waiting && !paused); // closing the lid would cut the connection
     if (on != awake_for_it) { platform_awake(on); awake_for_it = on; }
@@ -171,7 +196,10 @@ bool downloads_add(int64_t id)
 
 void downloads_remove(int64_t id)
 {
+    if (playing_id() == id) playing_close();
     if (downloads_running() == id) stop();
+    if (first == id) first = 0;
+    if (streamed == id) { stream_release(stream); stream = NULL; streamed = 0; }
     storage_download_remove(ui.storage, id);
     app_delete_download(ui.app, id); // also what arrived so far
     changed();
@@ -189,6 +217,9 @@ void downloads_stop(void) // the program ends; the list stays for the next time
     stop();
     if (awake_for_it) platform_awake(false);
     awake_for_it = false;
+    stream_release(stream);
+    stream = NULL;
+    streamed = 0;
     net_free(d.net);
     d.net = NULL;
 }

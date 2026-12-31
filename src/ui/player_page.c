@@ -42,13 +42,18 @@ static bool show(int64_t id) // true: another episode began
             box(SCREEN_H, 150, TOP_W - SCREEN_H, SCREEN_H - 150, t.paper);
             cover_draw(e.image_url, f.image_url, 0, 0, SCREEN_H);
             title_label(playing_podcast(), SIDE, 16, SIDE_W, 14, t.accent, true);
-            label(playing_sounds() ? "" : player_ended() ? "Finished" : "Paused", edge, 156, 14, t.accent, true, align, 0);
+            label(playing_loads() ? "Loading..." : playing_sounds() ? "" : player_ended() ? "Finished" : "Paused", edge, 156, 14, t.accent, true, align, 0);
             label(now, edge, 172, place >= 3600 ? 27 : 32, t.ink, true, align, 0);
             char of[24] = "of ";
             clock_text(whole, of + 3, sizeof of - 3);
             label(whole ? of : "", edge, 212, 14, t.faint, false, align, 0);
             lower();
             bar(LINE_X, 24, LINE_W, 8, place, whole);
+            const int arrived = playing_arrived();
+            if (arrived > place && whole > 0) { // so far it can go already
+                const int x = (int)((int64_t)LINE_W * place / whole), end = (int)((int64_t)LINE_W * (arrived < whole ? arrived : whole) / whole);
+                box(LINE_X + x, 24, end - x, 8, t.faint);
+            }
             const int knob = whole > 0 ? (int)((int64_t)LINE_W * (place < whole ? place : whole) / whole) : 0;
             icon_middle(ICON_DISC_24, LINE_X + knob, 28, t.accent);
             label(now, LINE_X, 44, 14, t.ink, true, TEXT_LEFT, 0);

@@ -8,7 +8,7 @@
 
 enum { SAVE_EVERY = 30 }; // seconds; more often would only wear the SD card
 
-static struct { int64_t id, feed; char title[200], podcast[100]; int position, saved, length; bool sounding; } now;
+static struct { int64_t id, feed; char title[200], podcast[100]; int position, saved, length; bool sounding, loading; int restarts, changes; int64_t need; Stream *stream; } now; // loading: it begins when `need` bytes have arrived
 bool library_busy, play_next = true, delete_played;
 static int speed = 100; // percent
 
@@ -32,8 +32,8 @@ static void health(const char *when) // to see how hard the console has to work;
     PlayerHealth h = player_health();
     FILE *f = fopen("sdmc:/3ds/podcast/player.txt", "a");
     if (!f) return;
-    fprintf(f, "%lld %s, episode %lld at %d s of %d: load %d%%, gaps %d, chip %d ms, lid %s, speed %d%%\n", (long long)time(NULL), when, (long long)now.id,
-        (int)player_position(), (int)player_duration(), h.load, h.gaps, h.slowest, platform_lid_closed() ? "closed" : "open", playing_speed());
+    fprintf(f, "%lld %s, episode %lld at %d s of %d: load %d%%, gaps %d, chip %d ms, waits %d, lid %s, speed %d%%\n", (long long)time(NULL), when, (long long)now.id,
+        (int)player_position(), (int)player_duration(), h.load, h.gaps, h.slowest, h.waits, platform_lid_closed() ? "closed" : "open", playing_speed());
     fclose(f);
 }
 
@@ -69,13 +69,14 @@ void playing_close(void)
     platform_doing("closing the player");
     player_close();
     if (open) health("closed");
+    stream_release(now.stream);
     memset(&now, 0, sizeof now);
 }
 
 static bool know(int64_t id, Episode *e)
 {
     Feed f;
-    bool ok = storage_episode(ui.storage, id, e) && e->file;
+    const bool ok = storage_episode(ui.storage, id, e);
     if (ok) {
         now.id = id; now.feed = e->feed_id; now.position = now.saved = e->position; now.length = e->duration;
         snprintf(now.title, sizeof now.title, "%s", e->title ? e->title : "?");
@@ -94,32 +95,103 @@ void playing_restore(void) // the one of the last time; its file is opened when 
     free(last);
     last = storage_setting(ui.storage, "playing");
     Episode e = { 0 };
-    if (last) know(atoll(last), &e);
+    if (last && know(atoll(last), &e) && !e.file && (e.played || !e.position)) memset(&now, 0, sizeof now); // over, and its file is gone
     episode_clear(&e);
     free(last);
+}
+
+static void remember(void)
+{
+    char text[24];
+    snprintf(text, sizeof text, "%lld", (long long)now.id);
+    storage_set_setting(ui.storage, "playing", text);
+}
+
+static void cannot(PlayerResult r)
+{
+    ui_message("It cannot be played", r == PLAYER_NO_FILE ? "Its file is not on the SD card any more. Please download it again."
+        : r == PLAYER_UNKNOWN ? "MP3, AAC (.m4a) and Opus can be played, and this file is something else, or damaged."
+        : r == PLAYER_NO_SOUND ? "The console's sound file is missing: /3ds/dspfirm.cdc. The program DSP1 makes it, once."
+        : "There is not enough memory.");
+}
+
+// ---- while it arrives ----
+
+static bool load(int64_t id) // plays it as soon as enough is there
+{
+    if (now.sounding) sound(false);
+    if (!downloads_first(id)) return false;
+    now.loading = true;
+    now.need = 0;
+    now.changes = -1;
+    awake = 3;
+    return true;
+}
+
+static void loading_step(void)
+{
+    Stream *s = downloads_stream(now.id);
+    if (now.changes != downloads_changes()) { // did it fail?
+        now.changes = downloads_changes();
+        const int error = storage_download_error(ui.storage, now.id);
+        if (error > 0) {
+            char text[240];
+            now.loading = false;
+            downloads_text(now.id, error, text, sizeof text);
+            ui_message("It cannot be loaded", text);
+            return;
+        }
+    }
+    if (!s || !stream_size(s) || (stream_have(s) < now.need && !stream_complete(s))) return;
+    const PlayerResult r = player_open_stream(s, now.position);
+    if (r == PLAYER_WAIT) { // the first time it tells how much is needed: the beginning, up to the place they were at, or tables at the end
+        const int64_t have = stream_have(s), size = stream_size(s), missed = stream_missed(s, true), place = now.length > 0 ? size * now.position / now.length : 0;
+        int64_t need = have + (64 << 10);
+        if (missed > need) need = missed;
+        if (place + (144 << 10) > need) need = place + (144 << 10);
+        now.need = need < size ? need : size;
+        return;
+    }
+    now.loading = false;
+    if (r != PLAYER_OK) { cannot(r); return; }
+    stream_release(now.stream);
+    now.stream = stream_hold(s);
+    now.restarts = stream_restarts(s);
+    remember();
+    sound(true);
+    health("streams");
+}
+
+bool playing_loads(void) { return now.loading || (now.sounding && player_waiting()); }
+int playing_arrived(void)
+{
+    if (player_is_open()) return !now.stream || stream_complete(now.stream) ? -1 : (int)player_arrived();
+    Stream *s = now.loading ? downloads_stream(now.id) : NULL;
+    return s && stream_size(s) ? (int)(now.length * stream_have(s) / stream_size(s)) : now.loading ? 0 : -1;
 }
 
 static bool open_it(int64_t id, bool quiet)
 {
     if (now.id == id && player_is_open()) { sound(true); return true; }
+    if (now.id == id && now.loading) return true;
     if (now.id != id) playing_close();
     Episode e = { 0 };
     PlayerResult r = PLAYER_NO_FILE;
-    if (know(id, &e)) r = player_open(e.file, e.position);
+    const bool known = know(id, &e);
+    if (known && e.file) r = player_open(e.file, e.position);
     episode_clear(&e);
     if (r == PLAYER_OK) {
-        char text[24];
-        snprintf(text, sizeof text, "%lld", (long long)id);
-        storage_set_setting(ui.storage, "playing", text);
+        remember();
         sound(true);
         health("opened");
         return true;
     }
-    if (r == PLAYER_NO_FILE) { storage_set_file(ui.storage, id, NULL); memset(&now, 0, sizeof now); }
-    if (!quiet) ui_message("It cannot be played", r == PLAYER_NO_FILE ? "Its file is not on the SD card any more. Please download it again."
-        : r == PLAYER_UNKNOWN ? "MP3, AAC (.m4a) and Opus can be played, and this file is something else, or damaged."
-        : r == PLAYER_NO_SOUND ? "The console's sound file is missing: /3ds/dspfirm.cdc. The program DSP1 makes it, once."
-        : "There is not enough memory.");
+    if (r == PLAYER_NO_FILE) {
+        storage_set_file(ui.storage, id, NULL);
+        if (known && !quiet && load(id)) return true;
+        memset(&now, 0, sizeof now);
+    }
+    if (!quiet) cannot(r);
     return false;
 }
 
@@ -146,15 +218,17 @@ static void over(void)
 void playing_toggle(void)
 {
     if (!now.id) return;
-    if (!now.sounding) { if (player_ended()) player_seek(0); playing_start(now.id); }
+    if (now.loading) { now.loading = false; awake = 3; } // the download goes on
+    else if (!now.sounding) { if (player_ended()) player_seek(0); playing_start(now.id); }
     else { sound(false); if (!library_busy) save(); }
 }
 
-bool playing_sounds(void) { return now.sounding; }
+bool playing_sounds(void) { return now.sounding || now.loading; }
 
 void playing_seek(double seconds)
 {
-    if (!player_is_open() && !playing_start(now.id)) return;
+    if (now.loading) return;
+    if (!player_is_open() && (!playing_start(now.id) || now.loading)) return;
     double most = player_duration() - 1;
     platform_doing("skipping");
     player_seek(seconds > most ? most : seconds < 0 ? 0 : seconds);
@@ -169,12 +243,34 @@ void playing_step(void) // from tick, on every page
     platform_doing("in a page");
     if (closed != shown_closed) { shown_closed = closed; awake = 3; }
     if (closed) awake = 0;
+    static u64 drawn;
+    if (playing_loads() && !closed && !awake && osGetTime() - drawn > 700) { drawn = osGetTime(); awake = 1; }
+    if (now.loading && !library_busy) loading_step();
     if (!now.sounding) return;
+    if (now.stream && stream_restarts(now.stream) != now.restarts) { // the publisher changed the file meanwhile: begin again at this place
+        now.position = (int)player_position();
+        sound(false);
+        player_close();
+        load(now.id);
+        return;
+    }
     platform_doing("asking the player");
     player_step();
     now.position = (int)player_position();
     platform_doing("in a page");
     if (library_busy) return;
+    if (player_waiting() && now.changes != downloads_changes()) {
+        now.changes = downloads_changes();
+        const int error = storage_download_error(ui.storage, now.id);
+        if (error > 0) {
+            char text[240];
+            sound(false);
+            save();
+            downloads_text(now.id, error, text, sizeof text);
+            ui_message("The rest cannot be loaded", text);
+            return;
+        }
+    }
     if (player_ended()) over();
     else if (abs(now.position - now.saved) >= SAVE_EVERY) save();
 }

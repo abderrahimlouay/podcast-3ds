@@ -28,7 +28,7 @@ int app_refresh_all(App *app, AppProgress progress, AppEach *each, void *user); 
 
 AppReport app_download(App *app, int64_t episode, AppProgress progress); // goes on where the last call stopped
 // The same in three steps, so that the library is free while it runs. Only the middle one may be in another thread.
-typedef struct { int64_t episode, feed, size; char *url, *image; char path[512], image_path[512]; } AppTransfer; // size: what the feed says, or 0
+typedef struct { int64_t episode, feed, size; char *url, *image; char path[512], image_path[512]; Stream *stream; bool at_once; } AppTransfer; // stream: someone listens meanwhile; at_once: the cover can wait // size: what the feed says, or 0
 AppReport app_transfer_start(App *app, int64_t episode, AppTransfer *transfer); // APP_NOTHING_NEW: it is downloaded already
 AppReport app_transfer_run(Net *net, const AppTransfer *transfer, AppProgress progress); // with a Net of its own
 AppReport app_transfer_end(App *app, AppTransfer *transfer, AppReport report); // always after a start; frees it

@@ -1,7 +1,6 @@
 // AAC in an MP4 file. The boxes and tables of the file are read here; the frames are decoded by Fraunhofer's library.
 #include "decoder.h"
 #include <aacdecoder_lib.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,8 +8,6 @@ enum { MOST_FRAMES = 4 << 20, MOST_SIZE = 8192, WARM_UP = 2 }; // a frame needs 
 
 typedef struct {
     Audio audio;
-    FILE *file;
-    int64_t size, at;    // of the file, and where it is read
     HANDLE_AACDECODER aac;
     uint32_t frames, chunks, frame; // frame: the next to decode
     uint16_t *sizes;     // of each frame
@@ -24,14 +21,7 @@ typedef struct {
 
 static uint32_t big(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
-static bool get(Mp4 *m, int64_t at, void *out, size_t n)
-{
-    if (at < 0 || at > m->size || (int64_t)n > m->size - at) return false; // the console gives an error for reading past the end
-    if (at != m->at && fseek(m->file, (long)at, SEEK_SET)) return false;
-    size_t got = fread(out, 1, n, m->file);
-    m->at = at + (int64_t)got;
-    return got == n;
-}
+static bool get(Mp4 *m, int64_t at, void *out, size_t n) { return stream_read(m->audio.stream, at, out, n) == n; }
 
 // ---- boxes ----
 
@@ -235,14 +225,19 @@ static void close_it(Audio *a)
 {
     Mp4 *m = (Mp4 *)a;
     if (m->aac) aacDecoder_Close(m->aac);
-    fclose(m->file);
     free(m->sizes); free(m->offsets); free(m->firsts);
     free(m);
 }
 
-static const Decoder MP4 = { close_it, read_it, seek_it, position };
+static int64_t offset(const Audio *a) // the frames lie in order
+{
+    const Mp4 *m = (const Mp4 *)a;
+    return m->frame < m->frames ? (int64_t)m->offsets[m->chunk] + m->inside : 0;
+}
 
-AudioResult mp4_open(const char *path, Audio **audio)
+static const Decoder MP4 = { close_it, read_it, seek_it, position, offset };
+
+AudioResult mp4_open(Stream *stream, Audio **audio)
 {
     Mp4 *m = calloc(1, sizeof *m);
     Box movie, track, media, box, list;
@@ -250,12 +245,9 @@ AudioResult mp4_open(const char *path, Audio **audio)
     unsigned size = 0;
     AudioResult result = AUDIO_UNKNOWN;
     if (!m) return AUDIO_NO_MEMORY;
-    if (!(m->file = fopen(path, "rb"))) { free(m); return AUDIO_NO_FILE; }
-    setvbuf(m->file, NULL, _IOFBF, 32 << 10);
-    fseek(m->file, 0, SEEK_END);
-    m->size = m->at = ftell(m->file);
+    m->audio.stream = stream;
     m->audio.decoder = &MP4;
-    if (inner(m, (Box){ 0, m->size }, "moov", &movie))
+    if (inner(m, (Box){ 0, stream_size(stream) }, "moov", &movie))
         for (int64_t at = movie.begin; next_box(m, &at, movie.end, "trak", &track); ) { // chapters and pictures have tracks too
             if (!inner(m, track, "mdia", &media) || !inner(m, media, "hdlr", &box) || !get(m, box.begin, h, 12) || memcmp(h + 8, "soun", 4)) continue;
             if (!inner(m, media, "minf", &box) || !inner(m, box, "stbl", &list) || !settings(m, list, config, &size)) continue;

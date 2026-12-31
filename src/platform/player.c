@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { AHEAD = 64 << 10, AGAIN = 256 << 10 }; // bytes that must be there to decode on; and after the sound had to stop
 enum { BUFFERS = 16, FRAMES = 4608 }; // 1.6 s at 44100 Hz: the SD card pauses at times
 
 static struct {
@@ -24,7 +25,8 @@ static struct {
     int slowest;             // ms to get the chip
     bool drained;           // the file is read to its end
     bool started;           // something was heard since the last seek
-    int gaps;
+    volatile bool hungry;   // the sound stopped, because the network is too slow
+    int gaps, waits;
     u64 busy, decoded;      // ticks spent, and ticks of sound made
 } p;
 static double speed = 1;
@@ -49,7 +51,11 @@ static void fill(ndspWaveBuf *b, int index)
     const int frames = stretch_read(p.stretch, out, FRAMES);
     p.busy += svcGetSystemTick() - before;
     p.decoded += (u64)frames * SYSCLOCK_ARM11 / (u32)rate;
-    if (!frames) { p.drained = true; return; }
+    if (!frames) {
+        if (audio_ready(p.audio, 1 << 30)) p.drained = true; // all of it is there: this is the end
+        else { stretch_seek(p.stretch, p.starts[index]); p.hungry = true; }
+        return;
+    }
     memset(b, 0, sizeof *b);
     b->data_vaddr = out;
     b->nsamples = (u32)frames;
@@ -145,7 +151,11 @@ static void work(void *unused)
         p.changing = false;
         doing = "waits for its lock";
         LightLock_Lock(&p.lock);
-        if (p.chip && !p.ended && !p.drained && !waiting(&p.buffers[p.next])) {
+        const bool room = p.chip && !p.ended && !p.drained && !waiting(&p.buffers[p.next]);
+        const bool fed = room && audio_ready(p.audio, p.hungry ? AGAIN : AHEAD);
+        if (room && !fed && !p.hungry && !queued()) { p.hungry = true; p.waits++; p.started = false; }
+        if (fed) {
+            p.hungry = false;
             if (p.started && !p.paused && !queued()) p.gaps++;
             doing = "decodes";
             fill(&p.buffers[p.next], p.next);
@@ -164,9 +174,20 @@ static void work(void *unused)
 PlayerResult player_open(const char *path, double seconds)
 {
     player_close();
+    Stream *s = stream_file(path);
+    if (!s) return PLAYER_NO_FILE;
+    PlayerResult r = player_open_stream(s, seconds);
+    stream_release(s);
+    return r;
+}
+
+PlayerResult player_open_stream(Stream *stream, double seconds)
+{
+    player_close();
     Audio *audio;
-    AudioResult result = audio_open(path, &audio);
-    if (result != AUDIO_OK) return result == AUDIO_NO_FILE ? PLAYER_NO_FILE : result == AUDIO_UNKNOWN ? PLAYER_UNKNOWN : PLAYER_NO_MEMORY;
+    AudioResult result = audio_open_stream(stream, &audio);
+    if (result == AUDIO_OK && seconds > audio_arrived(audio) && !stream_complete(stream)) { audio_close(audio); return PLAYER_WAIT; }
+    if (result != AUDIO_OK) return result == AUDIO_WAIT ? PLAYER_WAIT : result == AUDIO_NO_FILE ? PLAYER_NO_FILE : result == AUDIO_UNKNOWN ? PLAYER_UNKNOWN : PLAYER_NO_MEMORY;
     static aptHookCookie cookie;
     static bool hooked;
     if (!hooked) aptHook(&cookie, hook, NULL);
@@ -239,10 +260,17 @@ static void seek(double seconds, double at_speed)
     LightLock_Unlock(&p.lock);
 }
 
-void player_seek(double seconds) { seek(seconds, speed); }
+bool player_waiting(void) { return p.audio && p.hungry && !p.paused; }
+double player_arrived(void) { return p.audio ? audio_arrived(p.audio) : 0; }
+
+void player_seek(double seconds)
+{
+    const double most = player_arrived();
+    seek(seconds > most ? most : seconds, speed);
+}
 void player_set_speed(double wanted) { if (wanted != speed) seek(player_position(), wanted); }
 
 PlayerHealth player_health(void)
 {
-    return (PlayerHealth){ p.decoded ? (int)(p.busy * 100 / p.decoded) : 0, p.gaps, p.slowest };
+    return (PlayerHealth){ p.decoded ? (int)(p.busy * 100 / p.decoded) : 0, p.gaps, p.slowest, p.waits };
 }
