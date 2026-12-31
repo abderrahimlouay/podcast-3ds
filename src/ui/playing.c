@@ -169,6 +169,7 @@ void playing_step(void) // from tick, on every page
     if (closed) awake = 0;
     if (!now.sounding) return;
     platform_doing("asking the player");
+    player_step();
     now.position = (int)player_position();
     platform_doing("in a page");
     if (library_busy) return;

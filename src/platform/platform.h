@@ -23,6 +23,7 @@ int64_t platform_free_space(void); // bytes on the SD card; -1: unknown
 typedef enum { PLAYER_OK, PLAYER_NO_FILE, PLAYER_UNKNOWN, PLAYER_NO_MEMORY, PLAYER_NO_SOUND } PlayerResult; // NO_SOUND: dspfirm.cdc is missing
 PlayerResult player_open(const char *path, double seconds); // paused at this place; closes the one before
 void player_close(void);
+void player_step(void); // often: goes on after the HOME menu
 bool player_is_open(void);
 void player_pause(bool paused);
 bool player_paused(void);

@@ -18,12 +18,13 @@ static struct {
     int next;
     double place;           // when nothing plays
     volatile bool stop, paused, ended;
+    bool chip;              // we have the sound chip
+    bool interrupted;       // the HOME menu came while it played
     bool drained;           // the file is read to its end
     bool started;           // something was heard since the last seek
     int gaps;
     u64 busy, decoded;      // ticks spent, and ticks of sound made
 } p;
-static bool ready;
 static double speed = 1;
 static const char *volatile doing = "none";
 const char *player_doing(void) { return doing; }
@@ -55,6 +56,76 @@ static void fill(ndspWaveBuf *b, int index)
     p.next = (index + 1) % BUFFERS;
 }
 
+// ---- the sound chip ----
+// We have it only while something plays. The HOME menu wants it when it opens, and the console when it goes to sleep;
+// taking it away from under a paused player is where the app froze.
+
+static bool take_chip(void) // with the lock
+{
+    if (p.chip) return true;
+    if (R_FAILED(ndspInit())) return false;
+    float mix[12] = { 1, 1 };
+    ndspSetOutputMode(NDSP_OUTPUT_STEREO);
+    ndspChnReset(0);
+    ndspChnSetInterp(0, NDSP_INTERP_POLYPHASE);
+    ndspChnSetRate(0, (float)audio_rate(p.audio));
+    ndspChnSetFormat(0, audio_channels(p.audio) == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
+    ndspChnSetMix(0, mix);
+    ndspChnSetPaused(0, p.paused);
+    return p.chip = true;
+}
+
+static double place_now(void) // with the lock
+{
+    for (int i = 0; i < BUFFERS && p.chip && !p.ended; i++) if (p.buffers[i].status == NDSP_WBUF_PLAYING)
+        p.place = p.starts[i] + ndspChnGetSamplePos(0) * speed / audio_rate(p.audio);
+    return p.place;
+}
+
+static void go_to(double seconds) // with the lock: decodes from here
+{
+    if (p.chip) ndspChnWaveBufClear(0);
+    memset(p.buffers, 0, sizeof p.buffers);
+    p.next = 0;
+    stretch_seek(p.stretch, seconds);
+    p.drained = p.started = false;
+}
+
+static void leave_chip(void) // with the lock
+{
+    if (!p.chip) return;
+    const double place = place_now();
+    ndspChnSetPaused(0, true);
+    go_to(place); // what was decoded ahead is lost
+    ndspExit();
+    p.chip = false;
+}
+
+static void hook(APT_HookType type, void *unused)
+{
+    (void)unused;
+    if (type == APTHOOK_ONSUSPEND) { // the first thread, before the HOME menu opens
+        platform_doing("HOME: giving the sound chip back");
+        if (p.audio) {
+            LightLock_Lock(&p.lock);
+            if (p.chip && !p.paused) p.interrupted = true;
+            leave_chip();
+            LightLock_Unlock(&p.lock);
+        }
+        platform_doing("HOME: the menu is open");
+    }
+    if (type == APTHOOK_ONRESTORE) platform_doing("HOME: coming back");
+}
+
+void player_step(void)
+{
+    if (!p.interrupted) return;
+    LightLock_Lock(&p.lock);
+    p.interrupted = false;
+    take_chip();
+    LightLock_Unlock(&p.lock);
+}
+
 static void work(void *unused)
 {
     (void)unused;
@@ -62,14 +133,14 @@ static void work(void *unused)
         bool rest = true;
         doing = "waits for its lock";
         LightLock_Lock(&p.lock);
-        if (!p.ended && !p.drained && !waiting(&p.buffers[p.next])) {
+        if (p.chip && !p.ended && !p.drained && !waiting(&p.buffers[p.next])) {
             if (p.started && !p.paused && !queued()) p.gaps++;
             doing = "decodes";
             fill(&p.buffers[p.next], p.next);
             if (queued() >= BUFFERS / 2) p.started = true;
             rest = false;
         }
-        if (p.drained && !p.ended && !queued()) { p.ended = true; p.paused = true; p.place = audio_duration(p.audio); }
+        if (p.chip && p.drained && !p.ended && !queued()) { p.ended = true; p.paused = true; p.place = audio_duration(p.audio); }
         if (queued() >= BUFFERS / 4) rest = true; // enough for now: the screens get their turn
         LightLock_Unlock(&p.lock);
         doing = "rests";
@@ -84,8 +155,10 @@ PlayerResult player_open(const char *path, double seconds)
     Audio *audio;
     AudioResult result = audio_open(path, &audio);
     if (result != AUDIO_OK) return result == AUDIO_NO_FILE ? PLAYER_NO_FILE : result == AUDIO_UNKNOWN ? PLAYER_UNKNOWN : PLAYER_NO_MEMORY;
-    if (!ready && R_FAILED(ndspInit())) { audio_close(audio); return PLAYER_NO_SOUND; }
-    ready = true;
+    static aptHookCookie cookie;
+    static bool hooked;
+    if (!hooked) aptHook(&cookie, hook, NULL);
+    hooked = true;
     memset(&p, 0, sizeof p);
     LightLock_Init(&p.lock);
     p.audio = audio;
@@ -96,14 +169,7 @@ PlayerResult player_open(const char *path, double seconds)
     stretch_seek(p.stretch, seconds);
     p.place = audio_position(audio);
     p.paused = true;
-    ndspSetOutputMode(NDSP_OUTPUT_STEREO);
-    ndspChnReset(0);
-    ndspChnSetInterp(0, NDSP_INTERP_POLYPHASE);
-    ndspChnSetRate(0, (float)audio_rate(audio));
-    ndspChnSetFormat(0, audio_channels(audio) == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
-    float mix[12] = { 1, 1 };
-    ndspChnSetMix(0, mix);
-    ndspChnSetPaused(0, true);
+    if (!take_chip()) { player_close(); return PLAYER_NO_SOUND; }
     s32 priority = 0x30;
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
     p.thread = threadCreate(work, NULL, 128 << 10, priority - 1, -2, false); // before the screens: they can wait, the sound cannot
@@ -114,17 +180,13 @@ PlayerResult player_open(const char *path, double seconds)
 void player_close(void)
 {
     if (!p.audio) return;
-    if (!p.paused) player_pause(true);
     p.stop = true;
     if (p.thread) { threadJoin(p.thread, U64_MAX); threadFree(p.thread); }
-    ndspChnWaveBufClear(0);
-    ndspChnReset(0);
+    leave_chip();
     stretch_free(p.stretch);
     audio_close(p.audio);
     linearFree(p.samples);
     memset(&p, 0, sizeof p);
-    ndspExit(); // and start again with the next one: the sound chip is at rest until then
-    ready = false;
 }
 
 bool player_is_open(void) { return p.audio != NULL; }
@@ -137,7 +199,9 @@ void player_pause(bool paused)
     if (!p.audio || (p.ended && !paused)) return;
     LightLock_Lock(&p.lock);
     p.paused = paused;
-    ndspChnSetPaused(0, paused);
+    p.interrupted = false;
+    if (paused) leave_chip();
+    else if (take_chip()) ndspChnSetPaused(0, false);
     LightLock_Unlock(&p.lock);
 }
 
@@ -145,10 +209,7 @@ double player_position(void)
 {
     if (!p.audio) return 0;
     LightLock_Lock(&p.lock);
-    double place = p.place;
-    for (int i = 0; i < BUFFERS && !p.ended; i++) if (p.buffers[i].status == NDSP_WBUF_PLAYING)
-        place = p.starts[i] + ndspChnGetSamplePos(0) * speed / audio_rate(p.audio);
-    p.place = place;
+    double place = place_now();
     LightLock_Unlock(&p.lock);
     return place;
 }
@@ -159,12 +220,9 @@ static void seek(double seconds, double at_speed)
     LightLock_Lock(&p.lock);
     speed = at_speed;
     stretch_set_speed(p.stretch, speed);
-    ndspChnWaveBufClear(0);
-    memset(p.buffers, 0, sizeof p.buffers);
-    p.next = 0;
-    stretch_seek(p.stretch, seconds);
+    go_to(seconds);
     p.place = audio_position(p.audio);
-    p.drained = p.ended = p.started = false;
+    p.ended = false;
     LightLock_Unlock(&p.lock);
 }
 

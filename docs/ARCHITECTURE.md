@@ -52,7 +52,7 @@ The audio arrives in `episodes/12.mp3.part`, with the server's mark of that file
 
 Episodes are downloaded by a thread of their own, in `ui/downloading.c`, while the listener does other things. It has its own `Net` and never touches the library: `app_transfer_start` and `app_transfer_end` do that in the first thread, from `tick`, and only `app_transfer_run` is in the second. A long action stops it first (`downloads_hold`), and it goes on afterwards where it was.
 
-Another thread, in `platform/player.c`, decodes the episode 1.6 seconds ahead. It comes before the others, touches only the open audio file, and never the library. `ui/playing.c` asks it for the place: `tick` calls `playing_step` on every page, which saves the place every 30 seconds and when it pauses or ends. At the end `app_finished` says which episode of the queue is next.
+Another thread, in `platform/player.c`, decodes the episode 1.6 seconds ahead. It comes before the others, touches only the open audio file, and never the library. It has the sound chip only while something plays: the HOME menu and sleep need it. `ui/playing.c` asks it for the place: `tick` calls `playing_step` on every page, which saves the place every 30 seconds and when it pauses or ends. At the end `app_finished` says which episode of the queue is next.
 
 ## The screens
 

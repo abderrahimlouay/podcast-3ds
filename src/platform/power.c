@@ -1,21 +1,28 @@
 #include "platform.h"
 #include <3ds.h>
 
-static bool ptm, light, closed, dark; // dark: we turned the screens off
+static bool ptm, closed, dark; // dark: we turned the screens off
 static int awake;
+
+// The service is given back at once: the HOME menu uses it too, and may wait for ever while we hold it.
+static void lights(bool on)
+{
+    if (R_FAILED(gspLcdInit())) return;
+    if (on) GSPLCD_PowerOnAllBacklights(); else GSPLCD_PowerOffAllBacklights();
+    gspLcdExit();
+    dark = !on;
+}
 
 void platform_power_start(void)
 {
     ptm = R_SUCCEEDED(ptmuInit());
-    light = R_SUCCEEDED(gspLcdInit());
 }
 
 void platform_power_stop(void)
 {
-    if (dark && light) GSPLCD_PowerOnAllBacklights();
-    if (light) gspLcdExit();
+    if (dark) lights(true);
     if (ptm) ptmuExit();
-    ptm = light = closed = dark = false;
+    ptm = closed = false;
 }
 
 int64_t platform_free_space(void)
@@ -38,7 +45,7 @@ bool platform_lid_closed(void)
     if (closed == !open) return closed;
     closed = !open;
     // Only while we keep it awake: otherwise the console goes to sleep now, and sees to the screens itself.
-    if (light && closed && awake) { GSPLCD_PowerOffAllBacklights(); dark = true; }
-    if (light && !closed && dark) { GSPLCD_PowerOnAllBacklights(); dark = false; }
+    if (closed && awake) lights(false);
+    if (!closed && dark) lights(true);
     return closed;
 }

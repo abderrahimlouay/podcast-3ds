@@ -39,6 +39,6 @@ A 128 kbit/s MP3 plays 16 KB/s. Expired, wrong-name and self-signed certificates
 
 While the app is used, the player adds a line to `/3ds/podcast/player.txt` every 30 seconds, and when it is opened, paused and closed: how much of the processor decoding took, and how often the sound ran out. A line `STANDS STILL` tells what the app was doing when the screens did not move for 5 seconds.
 
-**First log of the player**, an MP3 of 128 kbit/s: decoding took 27 to 29 % of the processor at 1.25x, and the sound never ran out in five minutes. By that, 2x should take less than half. The last line, 5 seconds after a pause, says that the app stood still while it waited for the system (HOME menu or sleep), and nothing follows it: that is where to look for the freeze.
+**First log of the player**, an MP3 of 128 kbit/s: decoding took 27 to 29 % of the processor at 1.25x, and the sound never ran out in five minutes. By that, 2x should take less than half. The last line, 5 seconds after a pause, says that the app stood still while it waited for the system (HOME menu or sleep), and nothing follows it. The listener had pressed HOME: it froze there. Since then the app gives the sound chip back when it pauses and before the HOME menu opens, and holds `gsp::Lcd` only for a moment. Not confirmed on a console yet; the emulator has no HOME menu.
 
 Not planned: synchronisation with other apps, video podcasts.
