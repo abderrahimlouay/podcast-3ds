@@ -24,7 +24,7 @@ def small(path):
 
 def right(path, colours=(RED, GREEN, BLUE, YELLOW)):
     got = small(path)
-    check(len(got) == 4 and all(abs(a - b) < 26 for p, q in zip(got, colours) for a, b in zip(p, q)), f"{path.name}: {got}")
+    check(len(got) == 8 and all(abs(a - b) < 26 for p, q in zip(got, list(colours) * 2) for a, b in zip(p, q)), f"{path.name}: {got}")
 
 right(make("large.jpg", 3000, 3000))
 right(make("wide.jpg", 1600, 900))

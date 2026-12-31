@@ -3,8 +3,8 @@
 #include "screen.h"
 #include "../platform/platform.h"
 
-static const Theme LIGHT = {0xF4F6F9, 0xFFFFFF, 0xDCE1E8, 0x1A212C, 0x667180, 0x2866D2, 0x2E8B51, 0xD08A10};
-static const Theme NIGHT = {0x14181F, 0x1F252F, 0x333B48, 0xE8ECF2, 0x98A3B3, 0x5B93F0, 0x38995C, 0xE0A73A};
+static const Theme LIGHT = {0xFFFFFF, 0xF3F0EF, 0xE0DBD9, 0x171314, 0x675E60, 0xC8202E, 0xFFFFFF};
+static const Theme NIGHT = {0x171314, 0x272122, 0x3F3738, 0xF6F2F1, 0xB5ABAC, 0xF2606A, 0x171314};
 Theme t;
 bool dark;
 C3D_RenderTarget *top_target, *low_target;
@@ -87,7 +87,59 @@ bool button(int x, int y, int w, int h, const char *text, uint32_t color, uint32
     label(text, x + w / 2, y + h / 2 - 10 + (14 - px) / 2, px, ink, true, TEXT_CENTER, w - 4);
     return hit(x, y, w, h);
 }
-bool quiet_button(int x, int y, int w, int h, const char *text) { return button(x, y, w, h, text, t.line, t.ink); }
+bool quiet_button(int x, int y, int w, int h, const char *text) { return button(x, y, w, h, text, t.panel, t.ink); }
+bool icon_button(int x, int y, int w, int h, Icon i, const char *text, bool on)
+{
+    const uint32_t color = on ? t.accent : t.ink;
+    panel(x, y, w, h, pressed(x, y, w, h) ? t.line : t.panel);
+    icon_middle(i, x + w / 2, y + h / 2 - 9, color);
+    int px = 13;
+    while (px > 10 && label_width(text, px, false) > w - 4) px--;
+    label(text, x + w / 2, y + h / 2 + 5 + (13 - px) / 2, px, color, false, TEXT_CENTER, w - 2);
+    return hit(x, y, w, h);
+}
+bool round_button(int x, int y, Icon i)
+{
+    icon_middle(ICON_DISC_80, x, y, pressed(x - 40, y - 40, 80, 80) ? shade(t.accent) : t.accent);
+    icon_middle(i, x, y, t.on);
+    return hit(x - 40, y - 40, 80, 80);
+}
+bool header(const char *title, int room)
+{
+    box(0, 0, LOW_W, HEADER, t.paper);
+    box(0, HEADER - 1, LOW_W, 1, t.line);
+    if (pressed(0, 0, 44, HEADER)) box(0, 0, 44, HEADER - 1, t.panel);
+    icon_middle(ICON_BACK, 22, HEADER / 2, t.ink);
+    label(title, 46, 11, 16, t.ink, true, TEXT_LEFT, LOW_W - 58 - room);
+    return hit(0, 0, 44, HEADER);
+}
+void bar(int x, int y, int w, int h, int at, int whole)
+{
+    box(x, y, w, h, t.line);
+    if (whole > 0 && at > 0) box(x, y, (int)((int64_t)w * (at < whole ? at : whole) / whole), h, t.accent);
+}
+void title_label(const char *text, int x, int y, int w, int px, uint32_t color, bool bold)
+{
+    if (text_rtl(text)) label(text, x + w, y, px, color, bold, TEXT_RIGHT, w);
+    else label(text, x, y, px, color, bold, TEXT_LEFT, w);
+}
+void draw_strip(int y)
+{
+    char left[20] = "-";
+    const int at = playing_position(), whole = playing_length();
+    if (whole > at) clock_text(whole - at, left + 1, sizeof left - 1); else *left = 0;
+    box(0, y, LOW_W, STRIP, t.ink);
+    icon(playing_sounds() ? ICON_PAUSE_16 : ICON_PLAY_16, 12, y + 10, t.paper);
+    const int w = *left ? label(left, LOW_W - 12, y + 9, 13, t.paper, true, TEXT_RIGHT, 0) + 10 : 0;
+    label(playing_title(), 40, y + 8, 14, t.paper, false, TEXT_LEFT, LOW_W - 52 - w);
+    box(0, y + STRIP - 3, LOW_W, 3, t.faint);
+    if (whole > 0) box(0, y + STRIP - 3, (int)((int64_t)LOW_W * (at < whole ? at : whole) / whole), 3, t.accent);
+}
+bool strip_touched(int y, bool *toggle)
+{
+    if (hit(0, y, 38, STRIP)) *toggle = true;
+    return hit(38, y, LOW_W - 38, STRIP);
+}
 void set_theme(bool night) { dark = night; t = night ? NIGHT : LIGHT; awake = 3; }
 
 int list_move(List *l, int count, int row, int y, int room)

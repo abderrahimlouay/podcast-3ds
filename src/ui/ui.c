@@ -15,7 +15,7 @@ bool ui_start(void)
     low_target = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
     set_theme(false);
     aptHook(&cookie, hook, NULL);
-    return top_target && low_target && text_start();
+    return top_target && low_target && text_start() && icons_start();
 }
 
 static int setting(const char *name, int otherwise)
@@ -43,6 +43,7 @@ void ui_run(App *app)
 void ui_stop(void)
 {
     aptUnhook(&cookie);
+    icons_stop();
     text_stop();
     C2D_Fini();
     C3D_Fini();

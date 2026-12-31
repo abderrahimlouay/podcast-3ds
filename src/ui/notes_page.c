@@ -10,7 +10,7 @@ static Layout make(const Episode *e)
 {
     Page page;
     page_read(&page, e->notes ? e->notes : "There are no show notes.");
-    Layout l = layout_make(&page, TOP_W - 32, notes_px());
+    Layout l = layout_make(&page, TOP_W - 36, notes_px());
     page_free(&page);
     return l;
 }
@@ -37,8 +37,8 @@ void notes_page(int64_t id, bool from_player)
     Episode e;
     if (!storage_episode(ui.storage, id, &e)) { episode_clear(&e); return; }
     Run run = { .kind = RUN_TEXT, .bold = 1, .align = ALIGN_LEFT, .size = 1, .color = NO_COLOR, .text = e.title ? e.title : "?" };
-    Layout title = layout_make(&(Page){ &run, 1, 1 }, TOP_W - 32, 19), notes = make(&e);
-    const int notes_y = 14 + title.height + 34, whole = notes_y + notes.height + 16;
+    Layout title = layout_make(&(Page){ &run, 1, 1 }, TOP_W - 36, 22), notes = make(&e);
+    const int notes_y = 14 + title.height + 32, whole = notes_y + notes.height + 16;
     const int most = whole > SCREEN_H ? whole - SCREEN_H : 0;
     char day[24], length[24], text[80];
     day_text(e.published, day, sizeof day);
@@ -48,6 +48,7 @@ void notes_page(int64_t id, bool from_player)
     storage_feed(ui.storage, e.feed_id, &f);
     int scroll = 0, changes = -1, error = -1;
     bool queued = in_queue(id);
+    const bool rtl = text_rtl(e.title ? e.title : "");
     fresh();
     for (bool done = false; !done && tick(); ) {
         int before = scroll;
@@ -59,7 +60,7 @@ void notes_page(int64_t id, bool from_player)
         if (abs(stick.dy) > 25) scroll -= stick.dy / 14;
         if (down & (KEY_R | KEY_DRIGHT)) scroll += SCREEN_H - 40;
         if (down & (KEY_L | KEY_DLEFT)) scroll -= SCREEN_H - 40;
-        if (touching && dragged && start_y < 118) scroll -= ty - last_y;
+        if (touching && dragged) scroll -= ty - last_y;
         if (scroll > most) scroll = most;
         if (scroll < 0) scroll = 0;
         if (scroll != before) awake = 2;
@@ -67,36 +68,37 @@ void notes_page(int64_t id, bool from_player)
         done = down & KEY_B;
         if (!begin()) continue;
         layout_draw(&title, 16, 14 - scroll, 0, SCREEN_H, t.ink, dark);
-        label(text, 16, 14 + title.height + 6 - scroll, 14, t.faint, false, TEXT_LEFT, TOP_W - 32);
+        label(text, rtl ? TOP_W - 20 : 16, 14 + title.height + 4 - scroll, 14, t.faint, false, rtl ? TEXT_RIGHT : TEXT_LEFT, TOP_W - 36);
         layout_draw(&notes, 16, notes_y - scroll, 0, SCREEN_H, t.ink, dark);
         if (most) {
             int bar = SCREEN_H * SCREEN_H / whole;
             if (bar < 16) bar = 16;
-            box(TOP_W - 5, (int)((int64_t)(SCREEN_H - bar) * scroll / most), 3, bar, t.faint);
+            box(TOP_W - 8, 0, 4, SCREEN_H, t.panel);
+            box(TOP_W - 8, (int)((int64_t)(SCREEN_H - bar) * scroll / most), 4, bar, t.accent);
         }
         lower();
-        cover_draw(e.image_url, f.image_url, 8, 8, 104);
-        label(most ? "Move the pen here" : "", 216, 18, 14, t.faint, false, TEXT_CENTER, 190);
-        label(most ? "to read on" : "", 216, 36, 14, t.faint, false, TEXT_CENTER, 190);
-        label(e.played ? "Played" : e.position ? "Started" : e.is_new ? "New" : "", 216, 66, 15, t.good, true, TEXT_CENTER, 0);
-        label(e.favorite ? "\xE2\x98\x85" : "", 216, 86, 22, t.star, false, TEXT_CENTER, 0);
-        if (e.file) {
-            main |= button(5, 122, 205, 60, playing_id() == id && playing_sounds() ? "Open the player (A)" : e.position ? "Go on playing (A)" : "Play (A)", t.accent, 0xFFFFFF);
-            drop = quiet_button(215, 154, 100, 28, "Delete file");
-        } else if (error >= 0) { // it is among the downloads
-            char what[60] = "Download failed (A)";
-            if (downloads_running() == id) snprintf(what, sizeof what, "Downloading, %d%% (A)", downloads_part());
-            else if (!error) snprintf(what, sizeof what, downloads_paused() ? "Download is paused (A)" : "Download is waiting (A)");
-            main |= quiet_button(5, 122, 205, 60, what);
-        } else {
-            char what[60] = "Download (A)";
-            if (e.audio_size > 1 << 20) snprintf(what, sizeof what, "Download, %d MB (A)", (int)(e.audio_size >> 20));
-            main |= button(5, 122, 205, 60, what, t.accent, 0xFFFFFF);
-        }
-        queue |= quiet_button(215, 122, 100, e.file ? 28 : 60, queued ? "Queued" : "Queue");
-        done |= quiet_button(5, 190, 100, 44, "Back (B)");
-        played |= quiet_button(110, 190, 100, 44, e.played ? "Not played" : "Played");
-        star |= quiet_button(215, 190, 100, 44, "Favourite");
+        done |= header(f.title ? f.title : "", 0);
+        cover_draw(e.image_url, f.image_url, 12, 56, 72);
+        char what[60], left_text[48] = "", size[48] = "";
+        if (e.file) snprintf(what, sizeof what, playing_id() == id && playing_sounds() ? "Open the player (A)" : e.position ? "Go on playing (A)" : "Play (A)");
+        else if (error < 0) snprintf(what, sizeof what, "Download (A)");
+        else if (downloads_running() == id) snprintf(what, sizeof what, "Downloading, %d%% (A)", downloads_part());
+        else snprintf(what, sizeof what, error ? "Download failed (A)" : downloads_paused() ? "Download paused (A)" : "Download waits (A)");
+        main |= button(96, 56, 212, 72, what, e.file || error < 0 ? t.accent : t.panel, e.file || error < 0 ? t.on : t.ink);
+        if (e.played) snprintf(left_text, sizeof left_text, "Played");
+        else if (e.position && e.duration > e.position) {
+            char rest[24];
+            length_text(e.duration - e.position, rest, sizeof rest);
+            snprintf(left_text, sizeof left_text, "%s left", rest);
+        } else if (e.is_new) snprintf(left_text, sizeof left_text, "New");
+        if (e.audio_size > 1 << 20) snprintf(size, sizeof size, e.file ? "%d MB on the SD card" : "%d MB", (int)(e.audio_size >> 20));
+        label(left_text, 12, 138, 14, t.accent, true, TEXT_LEFT, 0);
+        label(size, LOW_W - 12, 138, 14, t.faint, false, TEXT_RIGHT, 0);
+        const int w = e.file ? 69 : 94, step = w + 7;
+        queue |= icon_button(12, 170, w, 58, ICON_QUEUE, queued ? "Queued" : "Queue", queued);
+        star |= icon_button(12 + step, 170, w, 58, e.favorite ? ICON_STAR_FULL : ICON_STAR, "Favourite", e.favorite);
+        played |= icon_button(12 + 2 * step, 170, w, 58, ICON_CHECK, "Played", e.played);
+        if (e.file) drop = icon_button(12 + 3 * step, 170, w, 58, ICON_DELETE, "Delete", false);
         end();
         if (queue) {
             if (queued) storage_queue_remove(ui.storage, id);

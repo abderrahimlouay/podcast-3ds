@@ -3,7 +3,7 @@
 #include "screen.h"
 #include "../platform/platform.h"
 
-enum { ROW = 44, BAR = 199, MOST = 200 };
+enum { ROW = 52, BAR = 199, MOST = 200 };
 
 static int errors[MOST];
 static void load(EpisodeList *list)
@@ -39,22 +39,21 @@ void downloads_page(void)
                 label(e->title ? e->title : "?", TOP_W / 2, 70, 18, t.ink, true, TEXT_CENTER, TOP_W - 32);
                 label(text, TOP_W / 2, 104, 15, t.faint, false, TEXT_CENTER, TOP_W - 32);
                 if (error > 0) label("Press A to try again", TOP_W / 2, 130, 15, t.accent, true, TEXT_CENTER, 0);
-                if (downloads_running() == e->id) { box(60, 140, 280, 6, t.line); box(60, 140, 280 * downloads_part() / 100, 6, t.accent); }
+                if (downloads_running() == e->id) bar(60, 140, 280, 8, downloads_part(), 100);
             } else label("Nothing to download", TOP_W / 2, 100, 18, t.faint, true, TEXT_CENTER, 0);
             label(space, TOP_W / 2, SCREEN_H - 28, 14, t.faint, false, TEXT_CENTER, 0);
-            box(0, 0, TOP_W, 29, t.panel);
-            box(0, 29, TOP_W, 1, t.line);
-            label("Downloads", 16, 6, 14, t.faint, true, TEXT_LEFT, 0);
+            label("Downloads", 20, 16, 26, t.accent, true, TEXT_LEFT, 0);
             lower();
             for (int i = place.scroll / ROW; i < count && i * ROW - place.scroll < BAR; i++) {
                 int y = i * ROW - place.scroll;
                 const Episode *g = &list.items[i];
-                if (i == place.at) { box(0, y, LOW_W, ROW, t.panel); box(0, y, 4, ROW, t.accent); }
-                label(g->title ? g->title : "?", 14, y + 4, 14, t.ink, false, TEXT_LEFT, LOW_W - 24);
+                if (i == place.at) box(0, y, LOW_W, ROW, t.panel);
+                cover_draw(g->image_url, feed_cover(g->feed_id), 6, y + 6, 40);
+                label(g->title ? g->title : "?", 58, y + 5, 15, t.ink, i == place.at, TEXT_LEFT, LOW_W - 70);
                 downloads_text(g->id, errors[i], text, sizeof text);
-                label(errors[i] > 0 ? "Failed" : text, 14, y + 23, 12, errors[i] > 0 ? t.star : t.faint, false, TEXT_LEFT, LOW_W - 24);
+                label(errors[i] > 0 ? "Failed" : text, 58, y + 27, 13, errors[i] > 0 ? t.accent : t.faint, false, TEXT_LEFT, LOW_W - 70);
                 box(0, y + ROW - 1, LOW_W, 1, t.line);
-                if (downloads_running() == g->id) box(0, y + ROW - 2, LOW_W * downloads_part() / 100, 2, t.accent);
+                if (downloads_running() == g->id) bar(0, y + ROW - 3, LOW_W, 3, downloads_part(), 100);
             }
             box(0, BAR, LOW_W, SCREEN_H - BAR, t.paper);
             box(0, BAR, LOW_W, 1, t.line);

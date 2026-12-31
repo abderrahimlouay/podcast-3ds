@@ -11,14 +11,21 @@ void ui_message(const char *title, const char *text)
     for (int i = 0; i < page.count; i++) page.runs[i].align = ALIGN_CENTER;
     Layout l = layout_make(&page, TOP_W - 40, 16);
     page_free(&page);
+    int scroll = 0, most = 78 + l.height + 12 - SCREEN_H;
     fresh();
     for (bool done = false; !done && tick(); ) {
+        if (held & KEY_DOWN) scroll += 4;
+        if (held & KEY_UP) scroll -= 4;
+        if (touching && dragged) scroll -= ty - last_y;
+        if (scroll > most) scroll = most;
+        if (scroll < 0) scroll = 0;
         done = down & (KEY_A | KEY_B | KEY_START);
         if (!begin()) continue;
-        label(title, TOP_W / 2, 40, 20, t.ink, true, TEXT_CENTER, TOP_W - 20);
-        layout_draw(&l, 20, 78, 0, SCREEN_H, t.ink, dark);
+        layout_draw(&l, 20, 78 - scroll, 40, SCREEN_H, t.ink, dark);
+        box(0, 0, TOP_W, 68, t.paper);
+        label(title, TOP_W / 2, 34, 21, t.ink, true, TEXT_CENTER, TOP_W - 20);
         lower();
-        done |= button(60, 90, 200, 56, "OK (A)", t.accent, 0xFFFFFF);
+        done |= button(60, 90, 200, 56, "OK (A)", t.accent, t.on);
         end();
     }
     layout_free(&l);
@@ -42,7 +49,7 @@ int choose(const char *title, const char *const *options, int count, int at)
             int y = Y + i * ROW - list.scroll;
             bool on = i == list.at;
             panel(8, y, LOW_W - 16, ROW - 4, on ? t.accent : t.panel);
-            label(options[i], 20, y + 7, 15, on ? 0xFFFFFF : t.ink, false, TEXT_LEFT, LOW_W - 40);
+            label(options[i], 20, y + 7, 15, on ? t.on : t.ink, false, TEXT_LEFT, LOW_W - 40);
         }
         box(0, 0, LOW_W, Y - 2, t.paper);
         label(title, 12, 9, 14, t.faint, true, TEXT_LEFT, 210);

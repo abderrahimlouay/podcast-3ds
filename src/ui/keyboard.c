@@ -149,7 +149,7 @@ static bool key(int x, int y, int w, int h, const char *text, int px, uint32_t c
     bool on = touching && inside(x, y, w, h, start_x, start_y);
     panel(x, y, w, h, on ? t.accent : color);
     while (px > 11 && label_width(text, px, false) > w - 4) px--;
-    label_middle(text, x + w / 2, y + h / 2, px, on ? 0xFFFFFF : ink, false);
+    label_middle(text, x + w / 2, y + h / 2, px, on ? t.on : ink, false);
     return down & KEY_TOUCH && inside(x - 1, y - 1, w + 2, h + 2, start_x, start_y); // at once, not when the pen leaves
 }
 
@@ -204,7 +204,7 @@ bool type_text(const char *hint, char *text, size_t size, TypeKind kind)
                 bool special = *k == *BACK || *k == *SHIFT || *k == *SYSTEM;
                 snprintf(shown, sizeof shown, "%s%s", is_mark(k) ? "ـ" : "", *k == *BACK ? "⌫" : *k == *SHIFT ? "⇧" : *k == *SYSTEM ? "3DS" : k);
                 bool on = *k == *SHIFT && layer == CAPITAL_KEYS;
-                if (key(x, ROW(r), w, KEY_H - 1, shown, *k == *SYSTEM ? 14 : is_mark(k) ? 26 : 18, on ? t.accent : special ? t.line : t.panel, on ? 0xFFFFFF : t.ink)) typed = k;
+                if (key(x, ROW(r), w, KEY_H - 1, shown, *k == *SYSTEM ? 14 : is_mark(k) ? 26 : 18, on ? t.accent : special ? t.line : t.panel, on ? t.on : t.ink)) typed = k;
             }
             int y5 = ROW(5);
             const int H = SCREEN_H - 2 - y5;
@@ -218,7 +218,7 @@ bool type_text(const char *hint, char *text, size_t size, TypeKind kind)
                 if (key(95, y5, 36, H, layer != NUMBER_KEYS ? "123" : language == ARABIC_KEYS ? "ابت" : "abc", 14, t.line, t.ink)) layer = layer == NUMBER_KEYS ? language : NUMBER_KEYS;
                 if (key(133, y5, 132, H, language == ARABIC_KEYS ? "مسافة" : "space", 13, t.panel, t.faint)) typed = " ";
             }
-            if (key(267, y5, 52, H, "OK", 15, t.good, 0xFFFFFF)) done = 1;
+            if (key(267, y5, 52, H, "OK", 15, t.accent, t.on)) done = 1;
             end();
         }
         // Holding the pen on the delete key goes on deleting.

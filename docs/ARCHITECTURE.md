@@ -24,7 +24,7 @@ The app is a set of small modules, one folder each in `src`. Each does one job a
 | `storage` | Keeps subscriptions, episodes, queue and settings (SQLite) | `model` | yes |
 | `net` | HTTP requests and downloads | `model` | yes |
 | `playback` | Reads an audio file as samples, with seeking: MP3, AAC in MP4, Opus. `stretch` plays them faster or slower at the same pitch | `model` | yes |
-| `picture` | Turns a cover (JPEG, PNG) of any size into a small square | nothing | yes |
+| `picture` | Turns a cover (JPEG, PNG) of any size into two small squares | nothing | yes |
 | `app` | Joins the modules above into actions. Has the rules, no drawing | all above | yes |
 | `page` | Turns show notes (HTML) into pieces of styled text | nothing | yes |
 | `ui` | Shows what `app` says, tells it what was pressed | `app`, `net` for its results, `storage` to read lists and set marks, `page`, `platform`, `model` | yes |
@@ -67,6 +67,7 @@ Each page is one function in `src/ui/..._page.c` with a loop of its own: `tick` 
 | `downloads_page.c` | the downloads that run, wait or failed |
 | `downloading.c` | no page: the downloads in the background |
 | `covers.c` | no page: the covers in memory |
+| `icons.c` | no page: the icons, drawn by `tools/icons.py` |
 | `player_page.c` | the player |
 | `playing.c` | no page: the episode that is played, for all of them |
 | `dialogs.c` | questions, messages, waiting |

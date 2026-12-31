@@ -39,3 +39,7 @@ Written from scratch in C; no code comes from AntennaPod, whose features and mod
 The app's own code is under the [MIT licence](LICENSE).
 
 Not affiliated with AntennaPod or Nintendo.
+
+## Font
+
+With the two files `thmanyahsans-Regular.otf` and `thmanyahsans-Bold.otf` in `/3ds/podcast/fonts` on the SD card, the app writes Arabic and Latin letters with [Thmanyah Sans](https://font.thmanyah.com). It is free, but its licence does not allow passing it on, so it is not part of this repository: please get it from its own site. Without it the app uses Noto.

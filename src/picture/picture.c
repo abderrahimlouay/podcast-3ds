@@ -8,7 +8,7 @@
 #include <png.h>
 
 enum { MOST_SIDE = 8000, MOST_MEMORY = 28 << 20 }; // progressive JPEG and interlaced PNG do need all of it
-static const char MARK[4] = { 'P', 'I', 'C', '1' };
+static const char MARK[4] = { 'P', 'I', 'C', '2' };
 
 // ---- making it small: each point is the average of those that fall on it ----
 
@@ -40,22 +40,39 @@ static void add_row(Small *s, int y, const uint8_t *row, int parts) // 3 or 4 by
     }
 }
 
-static bool finish(const Small *s, const char *path)
+// Writes a square of `side` points, each the average of those of `from` that fall on it.
+static bool write_square(FILE *f, const uint8_t (*from)[3], int side)
 {
     static const uint8_t even[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } }; // hides the steps between few colours
-    uint16_t *pixels = malloc(PICTURE * PICTURE * sizeof *pixels);
-    if (!pixels) return false;
-    for (int i = 0; i < PICTURE * PICTURE; i++) {
-        const uint32_t n = s->count[i] ? s->count[i] : 1, e = even[i / PICTURE & 3][i & 3];
-        uint32_t r = s->sum[i][0] / n + e / 2, g = s->sum[i][1] / n + e / 4, b = s->sum[i][2] / n + e / 2;
+    uint32_t (*sum)[4] = calloc((size_t)(side * side), sizeof *sum);
+    uint16_t *pixels = malloc((size_t)(side * side) * sizeof *pixels);
+    bool ok = sum && pixels;
+    for (int i = 0; ok && i < PICTURE * PICTURE; i++) {
+        uint32_t *to = sum[i / PICTURE * side / PICTURE * side + i % PICTURE * side / PICTURE];
+        for (int k = 0; k < 3; k++) to[k] += from[i][k];
+        to[3]++;
+    }
+    for (int i = 0; ok && i < side * side; i++) {
+        const uint32_t n = sum[i][3], e = even[i / side & 3][i % side & 3];
+        uint32_t r = sum[i][0] / n + e / 2, g = sum[i][1] / n + e / 4, b = sum[i][2] / n + e / 2;
         r = r > 255 ? 255 : r; g = g > 255 ? 255 : g; b = b > 255 ? 255 : b;
         pixels[i] = (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | b >> 3);
     }
+    ok = ok && fwrite(pixels, sizeof *pixels, (size_t)(side * side), f) == (size_t)(side * side);
+    free(sum); free(pixels);
+    return ok;
+}
+
+static bool finish(const Small *s, const char *path)
+{
+    uint8_t (*points)[3] = malloc(PICTURE * PICTURE * sizeof *points);
+    if (!points) return false;
+    for (int i = 0; i < PICTURE * PICTURE; i++) for (int k = 0; k < 3; k++) points[i][k] = (uint8_t)(s->sum[i][k] / (s->count[i] ? s->count[i] : 1));
     FILE *f = fopen(path, "wb");
-    bool ok = f && fwrite(MARK, sizeof MARK, 1, f) == 1 && fwrite(pixels, sizeof *pixels, PICTURE * PICTURE, f) == PICTURE * PICTURE;
+    bool ok = f && fwrite(MARK, sizeof MARK, 1, f) == 1 && write_square(f, points, PICTURE_SMALL) && write_square(f, points, PICTURE);
     if (f && fclose(f)) ok = false;
     if (!ok) remove(path);
-    free(pixels);
+    free(points);
     return ok;
 }
 
@@ -149,12 +166,14 @@ bool picture_make(const char *image, const char *path)
     return ok;
 }
 
-bool picture_read(const char *path, uint16_t pixels[PICTURE * PICTURE])
+bool picture_read(const char *path, bool small, uint16_t *pixels)
 {
     char mark[sizeof MARK];
+    const size_t count = small ? PICTURE_SMALL * PICTURE_SMALL : PICTURE * PICTURE;
     FILE *f = fopen(path, "rb");
     if (!f) return false;
-    bool ok = fread(mark, sizeof mark, 1, f) == 1 && !memcmp(mark, MARK, sizeof mark) && fread(pixels, sizeof *pixels, PICTURE * PICTURE, f) == PICTURE * PICTURE;
+    bool ok = fread(mark, sizeof mark, 1, f) == 1 && !memcmp(mark, MARK, sizeof mark)
+        && (small || !fseek(f, PICTURE_SMALL * PICTURE_SMALL * 2, SEEK_CUR)) && fread(pixels, sizeof *pixels, count, f) == count;
     fclose(f);
     return ok;
 }

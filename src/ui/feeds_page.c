@@ -6,7 +6,7 @@
 #include <strings.h>
 #include "screen.h"
 
-enum { ROW = 36, BAR = 191, STRIP = 34 }; // BAR: where the buttons below the list begin. STRIP: what is playing, above them
+enum { ROW = 52, TABS = 196, SIDE = 256 }; // TABS: where they begin. SIDE: the text beside the cover
 #define FOLDER "sdmc:/3ds/podcast"
 
 // ---- actions ----
@@ -116,24 +116,22 @@ static int64_t add(void)
 
 static void lists(void)
 {
-    static const char *const options[] = { "Queue", "Downloads", "New", "Not played", "Started", "Favourites", "History", "Downloaded", "All", "Search" };
+    static const char *const options[] = { "New", "Not played", "Started", "Favourites", "History", "Downloaded", "All", "Search" };
     static const EpisodeFilter filters[] = { EPISODES_NEW, EPISODES_UNPLAYED, EPISODES_STARTED, EPISODES_FAVORITE, EPISODES_HISTORY, EPISODES_DOWNLOADED, EPISODES_ALL };
     static char words[100];
-    int picked = choose("Episodes", options, 10, 0) - 2;
-    if (picked == -2) episodes_page(&(EpisodeSource){ .title = options[0], .queue = true });
-    if (picked == -1) downloads_page();
+    int picked = choose("Episodes", options, 8, 0);
     if (picked < 0) return;
-    if (picked < 7) episodes_page(&(EpisodeSource){ .title = options[picked + 2], .filter = filters[picked] });
+    if (picked < 7) episodes_page(&(EpisodeSource){ .title = options[picked], .filter = filters[picked] });
     else if (type_text("Words in the title", words, sizeof words, TYPE_WORDS) && *words) episodes_page(&(EpisodeSource){ .title = words, .words = words });
 }
 
-static void more(void)
+static void settings(void)
 {
     static const char *const sizes[] = { "Small", "Normal", "Large", "Very large" };
     for (int at = 0; at >= 0 && !leaving; ) {
         const char *const options[] = { dark ? "Light colours" : "Dark colours", "Size of the show notes", "Save the subscriptions (OPML)",
             play_next ? "After an episode: play the next" : "After an episode: stop", delete_played ? "Files of what was played: delete" : "Files of what was played: keep" };
-        at = choose("More", options, 5, at);
+        at = choose("Settings", options, 5, at);
         if (at == 3) { play_next = !play_next; storage_set_setting(ui.storage, "play_next", play_next ? "1" : "0"); }
         if (at == 4) { delete_played = !delete_played; storage_set_setting(ui.storage, "delete_played", delete_played ? "1" : "0"); }
         if (at == 0) { set_theme(!dark); storage_set_setting(ui.storage, "dark", dark ? "1" : "0"); }
@@ -150,16 +148,17 @@ static void more(void)
 
 static void feed_menu(const Feed *f)
 {
-    static const char *const options[] = { "Refresh", "Remove the \"new\" marks", "Unsubscribe" };
-    int picked = choose(f->title ? f->title : f->url, options, 3, 0);
+    static const char *const options[] = { "Refresh", "About this podcast", "Remove the \"new\" marks", "Unsubscribe" };
+    int picked = choose(f->title ? f->title : f->url, options, 4, 0);
     if (picked == 0) {
         One one = { .feed = f->id };
         Work w;
         work_run("Refreshing", refresh, &one, &w);
         if (!leaving && *report_text(&one.report) && !stopped(&one.report)) ui_message("Not refreshed", report_text(&one.report));
     }
-    if (picked == 1) storage_clear_new(ui.storage, f->id);
-    if (picked == 2 && sure("Unsubscribe?", "No, keep it", "Yes, with its episodes")) {
+    if (picked == 1) ui_message(f->title ? f->title : f->url, f->description && *f->description ? f->description : "It does not say anything about itself.");
+    if (picked == 2) storage_clear_new(ui.storage, f->id);
+    if (picked == 3 && sure("Unsubscribe?", "No, keep it", "Yes, with its episodes")) {
         One one = { .feed = f->id };
         Work w;
         if (playing_feed() == f->id) playing_close();
@@ -168,107 +167,137 @@ static void feed_menu(const Feed *f)
     }
 }
 
-// ---- the page ----
-
-static void about(const Feed *f, Layout *l)
+static bool more(void) // true: refresh all, which needs the list of this page closed
 {
-    Page page;
-    layout_free(l);
-    page_read(&page, f->description ? f->description : "");
-    *l = layout_make(&page, TOP_W - 32, 15);
-    page_free(&page);
+    static const char *const options[] = { "Lists of episodes (Y)", "Refresh all (R)", "Settings" };
+    int picked = choose("More", options, 3, 0);
+    if (picked == 0) lists();
+    if (picked == 2) settings();
+    return picked == 1;
 }
 
-static void draw_top(const Feed *f, const Layout *description)
+// ---- the page ----
+
+static void draw_top(const Feed *f, const Layout *title, bool none)
 {
     if (!f) {
-        label("No podcasts yet", TOP_W / 2, 84, 20, t.ink, true, TEXT_CENTER, 0);
-        label("Add one with the address of its feed,", TOP_W / 2, 118, 15, t.faint, false, TEXT_CENTER, 0);
-        label("or bring your list from another app.", TOP_W / 2, 138, 15, t.faint, false, TEXT_CENTER, 0);
+        icon_middle(ICON_DISC_80, TOP_W / 2, 78, t.accent);
+        icon_middle(ICON_PLUS, TOP_W / 2, 78, t.on);
+        label(none ? "No podcasts yet" : "Add a podcast", TOP_W / 2, 132, 21, t.ink, true, TEXT_CENTER, 0);
+        label("With the address of its feed,", TOP_W / 2, 164, 15, t.faint, false, TEXT_CENTER, 0);
+        label("or with your list from another app", TOP_W / 2, 184, 15, t.faint, false, TEXT_CENTER, 0);
         return;
     }
-    char text[120], day[24];
-    layout_draw(description, 16, 86, 86, SCREEN_H, t.ink, dark);
-    box(0, 0, TOP_W, 79, t.panel);
-    box(0, 79, TOP_W, 1, t.line);
-    cover_draw(f->image_url, NULL, 8, 8, 64);
-    label(f->title ? f->title : f->url, 84, 8, 19, t.ink, true, TEXT_LEFT, TOP_W - 96);
-    label(f->author ? f->author : "", 84, 33, 14, t.faint, false, TEXT_LEFT, TOP_W - 96);
+    char text[60], day[24];
+    const int width = TOP_W - SIDE - 14;
+    layout_draw(title, SIDE, 18, 0, 150, t.ink, dark);
+    box(SCREEN_H, 146, TOP_W - SCREEN_H, SCREEN_H - 146, t.paper);
+    cover_draw(f->image_url, NULL, 0, 0, SCREEN_H);
+    const bool rtl = text_rtl(f->title ? f->title : "");
+    const int align = rtl ? TEXT_RIGHT : TEXT_LEFT, edge = rtl ? SIDE + width : SIDE;
+    label(f->author ? f->author : "", edge, 148, 13, t.faint, false, align, width);
+    snprintf(text, sizeof text, "%d", f->unplayed);
+    const int w = label_width(text, 30, true), x = rtl ? edge - w - 6 - label_width("not played", 13, false) : SIDE;
+    label(text, x, 168, 30, t.accent, true, TEXT_LEFT, 0);
+    label("not played", x + w + 6, 185, 13, t.ink, false, TEXT_LEFT, 0);
     day_text(f->refreshed, day, sizeof day);
-    if (f->refreshed) snprintf(text, sizeof text, "%d not played  \xC2\xB7  refreshed %s", f->unplayed, day);
-    else snprintf(text, sizeof text, "Not loaded yet: press X, then Refresh");
-    label(text, 84, 54, 13, t.faint, false, TEXT_LEFT, TOP_W - 96);
+    label(f->refreshed ? day : "Press X to load", edge, 210, 13, t.faint, false, align, width);
+}
+
+static bool tab(int at, Icon i, const char *text)
+{
+    const int x = at * LOW_W / 4, w = LOW_W / 4;
+    const uint32_t color = at ? t.faint : t.accent;
+    if (touching && !dragged && inside(x, TABS, w, SCREEN_H - TABS, start_x, start_y)) box(x, TABS + 1, w, SCREEN_H - TABS - 1, t.panel);
+    icon_middle(i, x + w / 2, TABS + 14, color);
+    label(text, x + w / 2, TABS + 24, 12, color, !at, TEXT_CENTER, w - 2);
+    return hit(x, TABS, w, SCREEN_H - TABS);
 }
 
 void feeds_page(void)
 {
-    enum { NOTHING, OPEN, MENU, ADD, LISTS, REFRESH, MORE, PLAYER, QUIT } act;
+    enum { NOTHING, OPEN, MENU, ADD, LISTS, REFRESH, MORE, PLAYER, QUEUE, DOWNLOADS, QUIT } act;
     List list = { 0 };
-    Layout description = { 0 };
+    Layout title = { 0 };
     while (!leaving) {
         static int64_t selected; // stays on the same podcast when the order changes
         FeedList feeds;
-        int64_t described = 0;
-        const int room = playing_id() ? BAR - STRIP : BAR;
+        int64_t titled = 0;
+        const int room = playing_id() ? TABS - STRIP : TABS;
+        covers_forget();
         if (!storage_feeds(ui.storage, &feeds)) { ui_message("The library cannot be read", storage_error(ui.storage)); return; }
         for (int i = 0; i < feeds.count; i++) if (feeds.items[i].id == selected) list.at = i;
-        if (list.at >= feeds.count) list.at = feeds.count ? feeds.count - 1 : 0;
+        if (list.at > feeds.count) list.at = feeds.count; // the last row adds one
         if (list.at * ROW < list.scroll) list.scroll = list.at * ROW;
         if ((list.at + 1) * ROW > list.scroll + room) list.scroll = (list.at + 1) * ROW - room;
         fresh();
         for (act = NOTHING; act == NOTHING && tick(); ) {
-            if (list_move(&list, feeds.count, ROW, 0, room) >= 0) act = OPEN;
-            const Feed *f = feeds.count ? &feeds.items[list.at] : NULL;
-            if (f && f->id != described) { about(f, &description); described = selected = f->id; }
+            const int chosen = list_move(&list, feeds.count + 1, ROW, 0, room);
+            if (chosen >= 0) act = chosen < feeds.count ? OPEN : ADD;
+            const Feed *f = list.at < feeds.count ? &feeds.items[list.at] : NULL;
+            if (f && f->id != titled) {
+                Run run = { .kind = RUN_TEXT, .bold = 1, .align = ALIGN_LEFT, .size = 1, .color = NO_COLOR, .text = f->title ? f->title : f->url };
+                layout_free(&title);
+                title = layout_make(&(Page){ &run, 1, 1 }, TOP_W - SIDE - 14, 21);
+                titled = selected = f->id;
+            }
             if (down & KEY_X && f) act = MENU;
             if (down & KEY_Y) act = LISTS;
-            if (down & KEY_R && f) act = REFRESH;
+            if (down & KEY_R && feeds.count) act = REFRESH;
             if (down & KEY_SELECT && playing_id()) act = PLAYER;
             if (down & KEY_START) act = QUIT;
+            static int shown;
+            if (playing_sounds() && playing_position() != shown) { shown = playing_position(); if (!awake) awake = 1; }
             if (!begin()) continue;
-            draw_top(f, &description);
-            if (downloads_waiting()) {
-                char some[40];
-                if (downloads_running()) snprintf(some, sizeof some, "\xE2\x86\x93 %d%%", downloads_part());
-                else snprintf(some, sizeof some, "\xE2\x86\x93 %d", downloads_waiting());
-                label(some, TOP_W - 12, SCREEN_H - 24, 14, t.accent, true, TEXT_RIGHT, 0);
-            }
+            draw_top(f, &title, !feeds.count);
             lower();
-            for (int i = list.scroll / ROW; i < feeds.count && i * ROW - list.scroll < room; i++) {
-                int y = i * ROW - list.scroll;
+            for (int i = list.scroll / ROW; i <= feeds.count && i * ROW - list.scroll < room; i++) {
+                const int y = i * ROW - list.scroll;
+                const bool on = i == list.at;
+                if (on) box(0, y, LOW_W, ROW, t.panel);
+                box(0, y + ROW - 1, LOW_W, 1, t.line);
+                if (i == feeds.count) {
+                    box(6, y + 6, 40, 40, on ? t.accent : t.panel);
+                    icon_middle(ICON_PLUS, 26, y + 26, on ? t.on : t.accent);
+                    label("Add a podcast", 58, y + 15, 16, t.ink, on, TEXT_LEFT, 0);
+                    continue;
+                }
                 const Feed *g = &feeds.items[i];
                 char count[16];
-                if (i == list.at) { box(0, y, LOW_W, ROW, t.panel); box(0, y, 4, ROW, t.accent); }
-                box(0, y + ROW - 1, LOW_W, 1, t.line);
                 snprintf(count, sizeof count, "%d", g->unplayed);
-                int w = g->unplayed ? label(count, LOW_W - 10, y + 9, 13, t.accent, true, TEXT_RIGHT, 0) : 0;
-                label(g->title ? g->title : g->url, 14, y + 8, 15, t.ink, false, TEXT_LEFT, LOW_W - 34 - w);
+                cover_draw(g->image_url, NULL, 6, y + 6, 40);
+                const int w = g->unplayed ? label(count, LOW_W - 12, y + 17, 14, t.accent, true, TEXT_RIGHT, 0) + 10 : 0;
+                label(g->title ? g->title : g->url, 58, y + 15, 16, t.ink, on, TEXT_LEFT, LOW_W - 70 - w);
             }
-            box(0, BAR, LOW_W, SCREEN_H - BAR, t.paper);
+            box(0, room, LOW_W, SCREEN_H - room, t.paper);
             if (playing_id()) {
-                box(0, room, LOW_W, STRIP, t.panel);
-                box(0, room, LOW_W, 1, t.line);
-                label(playing_sounds() ? "\xE2\x96\xB6" : "\xE2\x80\x96", 12, room + 7, 14, t.accent, true, TEXT_LEFT, 0);
-                label(playing_title(), 34, room + 7, 14, t.ink, false, TEXT_LEFT, LOW_W - 46);
-                if (hit(0, room, LOW_W, STRIP)) act = PLAYER;
+                bool toggle = false;
+                draw_strip(room);
+                if (strip_touched(room, &toggle)) act = PLAYER;
+                if (toggle) playing_toggle();
             }
-            box(0, BAR, LOW_W, 1, t.line);
-            if (button(5, BAR + 7, 75, 36, "Add", t.accent, 0xFFFFFF)) act = ADD;
-            if (quiet_button(83, BAR + 7, 75, 36, "Episodes")) act = LISTS;
-            if (quiet_button(161, BAR + 7, 75, 36, "Refresh")) act = f ? REFRESH : ADD;
-            if (quiet_button(239, BAR + 7, 75, 36, "More")) act = MORE;
+            box(0, TABS, LOW_W, 1, t.line);
+            char part[24] = "Downloads";
+            if (downloads_running()) snprintf(part, sizeof part, "%d%%", downloads_part());
+            else if (downloads_waiting()) snprintf(part, sizeof part, "%d waiting", downloads_waiting());
+            tab(0, ICON_PODCASTS, "Podcasts");
+            if (tab(1, ICON_QUEUE, "Queue")) act = QUEUE;
+            if (tab(2, ICON_DOWNLOAD, part)) act = DOWNLOADS;
+            if (tab(3, ICON_MORE, "More")) act = MORE;
             end();
         }
-        const Feed *f = feeds.count ? &feeds.items[list.at] : NULL;
-        if (act == OPEN) episodes_page(&(EpisodeSource){ .title = f->title ? f->title : f->url, .feed = f->id });
-        if (act == MENU) feed_menu(f);
+        const Feed *f = list.at < feeds.count ? &feeds.items[list.at] : NULL;
+        if (act == OPEN && f) episodes_page(&(EpisodeSource){ .title = f->title ? f->title : f->url, .feed = f->id });
+        if (act == MENU && f) feed_menu(f);
         if (act == ADD) { int64_t id = add(); if (id) selected = id; }
         if (act == LISTS) lists();
+        if (act == QUEUE) episodes_page(&(EpisodeSource){ .title = "Queue", .queue = true });
+        if (act == DOWNLOADS) downloads_page();
         if (act == PLAYER) player_page();
+        if (act == MORE && more()) act = REFRESH;
         if (act == REFRESH) refresh_all();
-        if (act == MORE) more();
         feed_list_free(&feeds);
         if (act == QUIT) break;
     }
-    layout_free(&description);
+    layout_free(&title);
 }

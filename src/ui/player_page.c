@@ -3,21 +3,16 @@
 #include "screen.h"
 #include "../platform/platform.h"
 
-enum { BACK = 10, FORWARD = 30, LINE_X = 16, LINE_W = LOW_W - 32, COVER = 128 };
-
-static void line(int x, int y, int w, int h, int at, int whole)
-{
-    int done = whole > 0 ? (int)((int64_t)w * (at < whole ? at : whole) / whole) : 0;
-    box(x, y, w, h, t.line);
-    box(x, y, done, h, t.accent);
-}
+enum { BACK = 10, FORWARD = 30, LINE_X = 16, LINE_W = LOW_W - 32, SIDE = 254, SIDE_W = TOP_W - SIDE - 12 };
 
 static bool show(int64_t id) // true: another episode began
 {
     Episode e = { 0 };
     if (!id || !storage_episode(ui.storage, id, &e)) { episode_clear(&e); return false; }
     Run run = { .kind = RUN_TEXT, .bold = 1, .align = ALIGN_LEFT, .size = 1, .color = NO_COLOR, .text = e.title ? e.title : "?" };
-    Layout title = layout_make(&(Page){ &run, 1, 1 }, TOP_W - 32 - COVER - 12, 20);
+    Layout title = layout_make(&(Page){ &run, 1, 1 }, SIDE_W, 20);
+    const bool rtl = text_rtl(e.title ? e.title : "");
+    const int edge = rtl ? SIDE + SIDE_W : SIDE, align = rtl ? TEXT_RIGHT : TEXT_LEFT;
     Feed f;
     storage_feed(ui.storage, e.feed_id, &f);
     bool left = false; // they went back
@@ -32,7 +27,7 @@ static bool show(int64_t id) // true: another episode began
         notes = down & KEY_X;
         speed = down & KEY_Y;
         done = down & KEY_B;
-        if (touching && inside(0, 22, LOW_W, 44, start_x, start_y)) {
+        if (touching && inside(0, 6, LOW_W, 60, start_x, start_y)) {
             int x = tx < LINE_X ? 0 : tx > LINE_X + LINE_W ? LINE_W : tx - LINE_X;
             wanted = (int)((int64_t)whole * x / LINE_W);
         } else if (wanted >= 0) { playing_seek(wanted); at = wanted; wanted = -1; }
@@ -43,26 +38,33 @@ static bool show(int64_t id) // true: another episode began
             clock_text(place, now, sizeof now);
             rest[0] = '-';
             clock_text(whole - place, rest + 1, sizeof rest - 1);
-            cover_draw(e.image_url, f.image_url, 16, 24, COVER);
-            label(playing_podcast(), COVER + 28, 22, 14, t.faint, true, TEXT_LEFT, TOP_W - COVER - 44);
-            layout_draw(&title, COVER + 28, 46, 0, 165, t.ink, dark);
-            box(0, 170, TOP_W, SCREEN_H - 170, t.paper);
-            line(16, 192, TOP_W - 32, 6, place, whole);
-            label(now, 16, 204, 15, t.ink, true, TEXT_LEFT, 0);
-            label(rest, TOP_W - 16, 204, 15, t.faint, false, TEXT_RIGHT, 0);
-            label(playing_sounds() ? "" : player_ended() ? "Finished" : "Paused", TOP_W / 2, 204, 15, t.good, true, TEXT_CENTER, 0);
+            layout_draw(&title, SIDE, 42, 0, 150, t.ink, dark);
+            box(SCREEN_H, 150, TOP_W - SCREEN_H, SCREEN_H - 150, t.paper);
+            cover_draw(e.image_url, f.image_url, 0, 0, SCREEN_H);
+            title_label(playing_podcast(), SIDE, 16, SIDE_W, 14, t.accent, true);
+            label(playing_sounds() ? "" : player_ended() ? "Finished" : "Paused", edge, 156, 14, t.accent, true, align, 0);
+            label(now, edge, 172, place >= 3600 ? 27 : 32, t.ink, true, align, 0);
+            char of[24] = "of ";
+            clock_text(whole, of + 3, sizeof of - 3);
+            label(whole ? of : "", edge, 212, 14, t.faint, false, align, 0);
             lower();
-            line(LINE_X, 40, LINE_W, 8, place, whole);
-            int knob = whole > 0 ? (int)((int64_t)LINE_W * (place < whole ? place : whole) / whole) : 0;
-            panel(LINE_X + knob - 5, 33, 10, 22, t.accent);
-            if (quiet_button(10, 84, 84, 72, "-10 s")) jump = -BACK;
-            toggle |= button(102, 84, 116, 72, playing_sounds() ? "Pause (A)" : "Play (A)", t.accent, 0xFFFFFF);
-            if (quiet_button(226, 84, 84, 72, "+30 s")) jump = FORWARD;
-            done |= quiet_button(10, 190, 84, 42, "Back (B)");
+            bar(LINE_X, 24, LINE_W, 8, place, whole);
+            const int knob = whole > 0 ? (int)((int64_t)LINE_W * (place < whole ? place : whole) / whole) : 0;
+            icon_middle(ICON_DISC_24, LINE_X + knob, 28, t.accent);
+            label(now, LINE_X, 44, 14, t.ink, true, TEXT_LEFT, 0);
+            label(rest, LINE_X + LINE_W, 44, 14, t.faint, true, TEXT_RIGHT, 0);
+            if (button(26, 88, 76, 68, "", t.paper, t.ink)) jump = -BACK;
+            toggle |= round_button(LOW_W / 2, 122, playing_sounds() ? ICON_PAUSE_38 : ICON_PLAY_38);
+            if (button(218, 88, 76, 68, "", t.paper, t.ink)) jump = FORWARD;
+            label("-10", 64, 100, 22, t.ink, true, TEXT_CENTER, 0);
+            label("+30", 256, 100, 22, t.ink, true, TEXT_CENTER, 0);
+            label("seconds", 64, 130, 12, t.faint, false, TEXT_CENTER, 0);
+            label("seconds", 256, 130, 12, t.faint, false, TEXT_CENTER, 0);
+            done |= quiet_button(16, 184, 92, 44, "Back (B)");
             char rate[24];
             snprintf(rate, sizeof rate, "%d.%02dx (Y)", playing_speed() / 100, playing_speed() % 100);
-            speed |= quiet_button(102, 190, 116, 42, rate);
-            notes |= quiet_button(226, 190, 84, 42, "Notes (X)");
+            speed |= quiet_button(114, 184, 92, 44, rate);
+            notes |= quiet_button(212, 184, 92, 44, "Notes (X)");
             end();
         }
         left = done;

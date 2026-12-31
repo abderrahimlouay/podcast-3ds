@@ -8,7 +8,7 @@
 
 enum { SAVE_EVERY = 30 }; // seconds; more often would only wear the SD card
 
-static struct { int64_t id, feed; char title[200], podcast[100]; int position, saved; bool sounding; } now;
+static struct { int64_t id, feed; char title[200], podcast[100]; int position, saved, length; bool sounding; } now;
 bool library_busy, play_next = true, delete_played;
 static int speed = 100; // percent
 
@@ -77,7 +77,7 @@ static bool know(int64_t id, Episode *e)
     Feed f;
     bool ok = storage_episode(ui.storage, id, e) && e->file;
     if (ok) {
-        now.id = id; now.feed = e->feed_id; now.position = now.saved = e->position;
+        now.id = id; now.feed = e->feed_id; now.position = now.saved = e->position; now.length = e->duration;
         snprintf(now.title, sizeof now.title, "%s", e->title ? e->title : "?");
         storage_feed(ui.storage, e->feed_id, &f);
         snprintf(now.podcast, sizeof now.podcast, "%s", f.title ? f.title : "");
@@ -180,6 +180,8 @@ void playing_step(void) // from tick, on every page
 }
 
 int playing_position(void) { return player_is_open() ? (int)player_position() : now.position; }
+
+int playing_length(void) { return player_is_open() ? (int)(player_duration() + .5) : now.length; }
 
 void clock_text(int seconds, char *out, size_t size)
 {

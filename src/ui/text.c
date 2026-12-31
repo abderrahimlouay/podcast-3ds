@@ -1,4 +1,4 @@
-// Text of any language: FriBidi orders it, HarfBuzz joins the letters, FreeType draws them into one texture.
+// Text of any language, with the Thmanyah font when the listener put it on the SD card: FriBidi orders it, HarfBuzz joins the letters, FreeType draws them into one texture.
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
@@ -12,8 +12,10 @@
 #include "hb-ot.h"
 #include "screen.h"
 
-enum { LATIN, LATIN_BOLD, ARABIC, HEBREW, THAI, DEVANAGARI, SYMBOLS, CJK, FACES };
-static const char *const FILES[FACES] = {"latin.ttf", "latin-bold.ttf", "arabic.ttf", "hebrew.ttf", "thai.ttf", "devanagari.ttf", "symbols.ttf", "cjk.otf"};
+enum { LATIN, LATIN_BOLD, ARABIC, HEBREW, THAI, DEVANAGARI, SYMBOLS, CJK, OWN, OWN_BOLD, FACES };
+static const char *const FILES[FACES] = {"latin.ttf", "latin-bold.ttf", "arabic.ttf", "hebrew.ttf", "thai.ttf", "devanagari.ttf", "symbols.ttf", "cjk.otf", "thmanyahsans-Regular.otf", "thmanyahsans-Bold.otf"};
+#define OWN_FOLDER "sdmc:/3ds/podcast/fonts" // its licence does not allow us to give it away
+static bool own;
 static FT_Library library;
 static FT_Face faces[FACES];
 static hb_font_t *shapers[FACES];
@@ -30,6 +32,28 @@ static int slot_count, pen_x, pen_y, row_height;
 static bool full;
 static C3D_Tex atlas;
 
+static bool load(int i)
+{
+    char path[80];
+    snprintf(path, sizeof path, "%s/%s", i >= OWN ? OWN_FOLDER : "romfs:/fonts", FILES[i]);
+    if (i == CJK) return !FT_New_Face(library, path, 0, &faces[i]); // large: read as needed
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    rewind(f);
+    files[i] = n > 0 ? malloc(n) : NULL;
+    const bool whole = files[i] && fread(files[i], 1, n, f) == (size_t)n;
+    fclose(f);
+    if (!whole || FT_New_Memory_Face(library, files[i], n, 0, &faces[i])) return false;
+    hb_blob_t *blob = hb_blob_create(files[i], n, HB_MEMORY_MODE_READONLY, NULL, NULL);
+    hb_face_t *face = hb_face_create(blob, 0);
+    shapers[i] = hb_font_create(face);
+    hb_face_destroy(face);
+    hb_blob_destroy(blob);
+    return true;
+}
+
 bool text_start(void)
 {
     if (FT_Init_FreeType(&library) || !(slots = calloc(SLOTS, sizeof *slots)) || !C3D_TexInit(&atlas, SIDE, SIDE, GPU_A8)) return false;
@@ -37,25 +61,8 @@ bool text_start(void)
     memset(atlas.data, 0, atlas.size);
     C3D_TexFlush(&atlas);
     buffer = hb_buffer_create();
-    for (int i = 0; i < FACES; i++) {
-        char path[64];
-        snprintf(path, sizeof path, "romfs:/fonts/%s", FILES[i]);
-        if (i == CJK) { if (FT_New_Face(library, path, 0, &faces[i])) return false; continue; } // large: read as needed
-        FILE *f = fopen(path, "rb");
-        if (!f) return false;
-        fseek(f, 0, SEEK_END);
-        long n = ftell(f);
-        rewind(f);
-        files[i] = malloc(n);
-        if (!files[i] || fread(files[i], 1, n, f) != (size_t)n) { fclose(f); return false; }
-        fclose(f);
-        if (FT_New_Memory_Face(library, files[i], n, 0, &faces[i])) return false;
-        hb_blob_t *blob = hb_blob_create(files[i], n, HB_MEMORY_MODE_READONLY, NULL, NULL);
-        hb_face_t *face = hb_face_create(blob, 0);
-        shapers[i] = hb_font_create(face);
-        hb_face_destroy(face);
-        hb_blob_destroy(blob);
-    }
+    for (int i = 0; i < OWN; i++) if (!load(i)) return false;
+    own = load(OWN) && load(OWN_BOLD);
     return true;
 }
 void text_stop(void)
@@ -132,12 +139,14 @@ static void draw_glyph(int face, uint32_t glyph, int px, int look, int x, int y,
 }
 
 // ---- shaping ----
-static int face_for(uint32_t c, int before, bool bold)
+static bool arabic(uint32_t c) { return (c >= 0x600 && c < 0x700) || (c >= 0x750 && c < 0x780) || (c >= 0x8A0 && c < 0x900) || (c >= 0xFB50 && c < 0xFE00) || (c >= 0xFE70 && c < 0xFEFF); }
+static int face_for(uint32_t c, int before, bool bold, bool mine) // mine: the listener's font may be used
 {
     int latin = bold ? LATIN_BOLD : LATIN;
     if (c >= 0x2E80 && FT_Get_Char_Index(faces[CJK], c)) return CJK;
     // Marks and invisible characters stay with the letter they follow.
     if (before >= 0 && ((c >= 0x300 && c < 0x370) || (c >= 0x200B && c <= 0x200F) || c == 0x25CC) && before != CJK && FT_Get_Char_Index(faces[before], c)) return before;
+    if (mine && FT_Get_Char_Index(faces[bold ? OWN_BOLD : OWN], c)) return bold ? OWN_BOLD : OWN;
     if (FT_Get_Char_Index(faces[latin], c)) return latin;
     static const uint8_t OTHERS[] = {ARABIC, HEBREW, THAI, DEVANAGARI, SYMBOLS, CJK};
     for (int i = 0; i < 6; i++) if (FT_Get_Char_Index(faces[OTHERS[i]], c)) return OTHERS[i];
@@ -159,7 +168,7 @@ static bool grow(void **p, int *cap, int need, size_t size)
 
 static int shape(Glyphs *out, const uint32_t *text, int count, int face, int px, int look, bool rtl)
 {
-    if (face == LATIN_BOLD) look &= ~LOOK_BOLD;
+    if (face == LATIN_BOLD || face == OWN_BOLD) look &= ~LOOK_BOLD;
     if (face == CJK) {
         int x = 0;
         FT_Face f = faces[CJK];
@@ -279,6 +288,8 @@ static void place_line(Layout *l, const Page *page, Items *items, Glyphs *glyphs
 
 static void add_items(Items *items, Glyphs *glyphs, const Page *page, const Chars *t, const uint32_t *codes, const FriBidiLevel *levels, int from, int to, int px)
 {
+    bool mine = own; // but not for a word with a letter it lacks: its letters could not join
+    for (int i = from; mine && i < to; i++) if (arabic(codes[i]) && !FT_Get_Char_Index(faces[OWN], codes[i])) mine = false;
     for (int i = from; i < to; ) {
         const Run *r = &page->runs[t->p[i].run];
         if (!GROW(items, 1)) return;
@@ -287,9 +298,9 @@ static void add_items(Items *items, Glyphs *glyphs, const Page *page, const Char
         int size = (int)(px * r->size * (r->script ? .7f : 1) + .5f), j = i + 1;
         it->px = size < 9 ? 9 : size > 60 ? 60 : size;
         it->rise = r->script > 0 ? px * 35 / 100 : r->script < 0 ? -px * 15 / 100 : 0;
-        it->face = face_for(codes[i], -1, r->bold);
+        it->face = face_for(codes[i], -1, r->bold, mine);
         if (it->face == ARABIC) it->px = it->px * 13 / 10 > 60 ? 60 : it->px * 13 / 10; // its letters are small for their size, and carry marks
-        while (j < to && t->p[j].run == it->run && levels[j] == it->level && face_for(codes[j], it->face, r->bold) == it->face) j++;
+        while (j < to && t->p[j].run == it->run && levels[j] == it->level && face_for(codes[j], it->face, r->bold, mine) == it->face) j++;
         it->width = shape(glyphs, codes + i, j - i, it->face, it->px, (r->bold ? LOOK_BOLD : 0) | (r->italic ? LOOK_ITALIC : 0), it->level & 1);
         it->count = glyphs->n - it->first;
         for (int k = it->first; k < glyphs->n; k++) glyphs->p[k].at = t->p[i + glyphs->p[k].at].at;
@@ -461,6 +472,17 @@ int label(const char *text, int x, int y, int px, uint32_t color, bool bold, int
     y -= (k->layout.height - keep("A", px, bold, 0)->layout.height) / 2;
     layout_draw(&k->layout, left - (4000 - w) / 2, y, -100, 1000, color, false);
     return w;
+}
+bool text_rtl(const char *text) // as its first letter
+{
+    for (size_t left = strlen(text); left; ) {
+        uint32_t c;
+        const int used = utf8_get(text, left, &c);
+        text += used; left -= used;
+        if ((c >= 0x590 && c < 0x900) || (c >= 0xFB1D && c < 0xFEFF)) return !(c >= 0x660 && c < 0x66A);
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c >= 0xC0) return false;
+    }
+    return false;
 }
 int label_width(const char *text, int px, bool bold) { return keep(text, px, bold, 0)->layout.width; }
 void label_middle(const char *text, int x, int y, int px, uint32_t color, bool bold)
