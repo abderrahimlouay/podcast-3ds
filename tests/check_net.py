@@ -216,6 +216,17 @@ page = next(line.split("\t")[0] for line in run("a", "episodes")[1].splitlines()
 check(run("a", "download", page)[0] and not list(target.parent.iterdir()), "a web page is not an episode")
 
 # Leaving, and OPML
+# How far they listened
+def mark(): return next(l.split("\t")[3] for l in run("a", "episodes")[1].splitlines() if l.startswith(f"{episode}\t"))
+run("a", "listened", episode, 600, 3600)
+check(mark().endswith("S"), "started")
+run("a", "listened", episode, 3569, 3600)
+check(mark().endswith("S"), "31 seconds before the end is not the end")
+run("a", "listened", episode, 3571, 3600)
+check(mark().endswith("P"), "the last half minute is the end")
+run("a", "listened", episode, 20, 40)
+check(mark().endswith("P"), "played stays played")
+
 run("a", "download", episode)
 run("a", "export", work / "all.opml")
 check("2 imported" in run("c", "import", work / "all.opml")[1] and "0 imported" in run("c", "import", work / "all.opml")[1], "opml")

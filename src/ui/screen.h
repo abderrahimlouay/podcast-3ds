@@ -65,16 +65,31 @@ typedef struct {
     void *argument;
 } Work;
 bool work_progress(void *work, int64_t done, int64_t total); // a NetProgress
+extern bool library_busy; // the second thread uses the library
 void work_run(const char *title, void (*action)(Work *work), void *argument, Work *work);
 const char *report_text(const AppReport *report); // what went wrong, for the listener
 
+// ---- playing.c ----
+void playing_restore(void);
+void playing_step(void);
+bool playing_start(int64_t episode); // or goes on
+void playing_toggle(void);
+void playing_seek(double seconds);
+void playing_close(void); // before its file is deleted
+bool playing_sounds(void);
+int64_t playing_id(void), playing_feed(void); // 0: none
+int playing_position(void);
+const char *playing_title(void), *playing_podcast(void);
+void clock_text(int seconds, char *out, size_t size); // 1:02:03
+
 // ---- the pages ----
+void player_page(void);
 typedef struct { App *app; Storage *storage; int text_size; } Ui;
 extern Ui ui;
 void feeds_page(void);
 typedef struct { const char *title; int64_t feed; EpisodeFilter filter; const char *words; } EpisodeSource; // words: a search
 void episodes_page(const EpisodeSource *source);
-void notes_page(int64_t episode);
+void notes_page(int64_t episode, bool from_player); // from_player: going to the player is going back
 int notes_px(void);
 void refresh_all(void);
 void day_text(int64_t time, char *out, size_t size);

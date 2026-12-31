@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "screen.h"
+#include "../platform/platform.h"
 
 void ui_message(const char *title, const char *text)
 {
@@ -79,15 +80,18 @@ void work_run(const char *title, void (*action)(Work *), void *argument, Work *w
     Start start = { action, w };
     s32 priority = 0x30;
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
-    aptSetSleepAllowed(false); // closing the lid would cut the connection
+    platform_awake(true); // closing the lid would cut the connection
+    library_busy = true;
     Thread worker = threadCreate(thread, &start, 192 << 10, priority + 1, -2, false); // after us: the screens stay quick
     if (!worker) thread(&start);
+    int first = -1;
+    u64 since = 0;
     fresh();
     for (int frame = 0; !w->finished; frame++) {
         if (!tick()) w->cancelled = true; // the program ends, but not before the library is at rest
         if (leaving) { svcSleepThread(10 * 1000 * 1000); continue; }
         if (down & KEY_B) w->cancelled = true;
-        if (frame % 6 == 0) awake = 1;
+        if (frame % 6 == 0 && !platform_lid_closed()) awake = 1;
         if (!begin()) continue;
         char text[80] = "";
         label(title, TOP_W / 2, 70, 20, t.ink, true, TEXT_CENTER, TOP_W - 20);
@@ -96,9 +100,14 @@ void work_run(const char *title, void (*action)(Work *), void *argument, Work *w
         int done = w->done, total = w->total;
         if (w->cancelled) snprintf(text, sizeof text, "Stopping...");
         else if (!w->progressed) snprintf(text, sizeof text, "One moment...");
-        else if (total && done >= total) snprintf(text, sizeof text, "Reading the episodes...");
+        else if (total && done >= total) snprintf(text, sizeof text, "One moment...");
         else if (!done) snprintf(text, sizeof text, "Connecting...");
-        else snprintf(text, sizeof text, total ? "%d of %d KB" : "%d KB", done, total);
+        else if (total > 4096) { // an episode
+            if (first < 0) { first = done; since = osGetTime(); }
+            int seconds = (int)((osGetTime() - since) / 1000), speed = seconds > 5 ? (done - first) / seconds : 0;
+            snprintf(text, sizeof text, "%d of %d MB", done >> 10, total >> 10);
+            if (speed) snprintf(text + strlen(text), sizeof text - strlen(text), "  \xC2\xB7  %d min left", (total - done) / speed / 60 + 1);
+        } else snprintf(text, sizeof text, total ? "%d of %d KB" : "%d KB", done, total);
         label(text, TOP_W / 2, 130, 15, t.faint, false, TEXT_CENTER, TOP_W - 20);
         box(100, 164, 200, 4, t.line);
         if (w->feeds > 1) box(100, 164, 200 * w->feed / w->feeds, 4, t.accent);
@@ -109,7 +118,8 @@ void work_run(const char *title, void (*action)(Work *), void *argument, Work *w
         end();
     }
     if (worker) { threadJoin(worker, U64_MAX); threadFree(worker); }
-    aptSetSleepAllowed(true);
+    library_busy = false;
+    platform_awake(false);
     fresh();
 }
 

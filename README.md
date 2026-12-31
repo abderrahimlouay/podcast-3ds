@@ -2,7 +2,7 @@
 
 A podcast app for the Nintendo 3DS, in the spirit of [AntennaPod](https://github.com/AntennaPod/AntennaPod): subscribe to any feed, download or stream episodes, keep a queue, and go on where you stopped. No account, no server in between.
 
-**Status: early work.** You can subscribe, refresh and read the show notes, but **not listen yet**: the player is phase 4 of 7. There is nothing to download here so far; build it as described below.
+**Status: early work.** You can subscribe, refresh, read the show notes, download episodes and play them when they are MP3. The player, phase 4 of 7, is being worked on. There is nothing to download here so far; build it as described below.
 
 - [How the code is organised](docs/ARCHITECTURE.md)
 - [The phases, and what each one brings](docs/ROADMAP.md)
@@ -10,7 +10,7 @@ A podcast app for the Nintendo 3DS, in the spirit of [AntennaPod](https://github
 ## Building
 
 ```sh
-./test.sh    # tests on the PC: CMake, GCC, Python 3 and libcurl4-openssl-dev
+./test.sh    # tests on the PC: CMake, GCC, Python 3, ffmpeg and libcurl4-openssl-dev
 ./build.sh   # for the 3DS: Docker
 ```
 
@@ -34,7 +34,7 @@ python3 tests/check_feeds.py build-pc/feed_dump my-feed.xml
 
 ## Credits
 
-Written from scratch in C; no code comes from AntennaPod, whose features and module names were the model. [SQLite](https://sqlite.org) is in `third_party` (public domain). Network: curl, Mbed TLS and zlib. Text: [HarfBuzz](https://harfbuzz.github.io) in `third_party`, FreeType, FriBidi, and the Noto and DejaVu fonts; their licences are in `licenses`. The text drawing and the keyboard come from my other app, [Kioku](https://github.com/abderrahimlouay/kioku-3ds). `romfs/cacert.pem` is Mozilla's list of certificate authorities, [as published by curl](https://curl.se/docs/caextract.html) (MPL 2.0).
+Written from scratch in C; no code comes from AntennaPod, whose features and module names were the model. [SQLite](https://sqlite.org) is in `third_party` (public domain). Network: curl, Mbed TLS and zlib. MP3: [dr_mp3](https://github.com/mackron/dr_libs) in `third_party` (public domain). Text: [HarfBuzz](https://harfbuzz.github.io) in `third_party`, FreeType, FriBidi, and the Noto and DejaVu fonts; their licences are in `licenses`. The text drawing and the keyboard come from my other app, [Kioku](https://github.com/abderrahimlouay/kioku-3ds). `romfs/cacert.pem` is Mozilla's list of certificate authorities, [as published by curl](https://curl.se/docs/caextract.html) (MPL 2.0).
 
 The app's own code is under the [MIT licence](LICENSE).
 

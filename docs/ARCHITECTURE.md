@@ -23,11 +23,11 @@ The app is a set of small modules, one folder each in `src`. Each does one job a
 | `parser` | Turns RSS, Atom and OPML text into the model | `model` | yes |
 | `storage` | Keeps subscriptions, episodes, queue and settings (SQLite) | `model` | yes |
 | `net` | HTTP requests and downloads | `model` | yes |
-| `playback` | Decodes audio, speed, seeking | `model` | phase 4 |
+| `playback` | Reads an audio file as samples, with seeking. MP3 so far; speed comes later | `model` | yes |
 | `app` | Joins the modules above into actions. Has the rules, no drawing | all above | yes |
 | `page` | Turns show notes (HTML) into pieces of styled text | nothing | yes |
-| `ui` | Shows what `app` says, tells it what was pressed | `app`, `net` for its results, `storage` to read lists and set marks, `page`, `model` | yes |
-| `platform` | What only the console has: the SD card under SQLite, starting the Wi-Fi | `model` | begun |
+| `ui` | Shows what `app` says, tells it what was pressed | `app`, `net` for its results, `storage` to read lists and set marks, `page`, `platform`, `model` | yes |
+| `platform` | What only the console has: the SD card under SQLite, the Wi-Fi, the lid, and the player with its thread and the sound chip | `model`, `playback` | yes |
 
 ## Rules
 
@@ -46,9 +46,11 @@ The app is a set of small modules, one folder each in `src`. Each does one job a
 
 The audio arrives in `episodes/12.mp3.part`, with the server's mark of that file in `12.mp3.tag`. After a stop, only the rest is asked for, and only when the mark is still the same: many publishers change the advertisements, and two halves of different files must never be joined. When it is complete it is renamed to `12.mp3`.
 
-## Two threads
+## The threads
 
 `net` waits until it is done, so `ui` runs long actions in a second thread, with `work_run` in `ui/dialogs.c`, and meanwhile shows how far it is. **The library is used by one thread at a time:** while the second thread runs, the first one only draws and listens for "Cancel".
+
+A third thread, in `platform/player.c`, decodes the episode 1.6 seconds ahead. It comes before the others, touches only the open audio file, and never the library. `ui/playing.c` asks it for the place: `tick` calls `playing_step` on every page, which saves the place every 30 seconds and when it pauses or ends.
 
 ## The screens
 
@@ -58,7 +60,9 @@ Each page is one function in `src/ui/..._page.c` with a loop of its own: `tick` 
 |---|---|
 | `feeds_page.c` | the subscriptions; adding, refreshing, settings |
 | `episodes_page.c` | a list of episodes |
-| `notes_page.c` | one episode and its show notes |
+| `notes_page.c` | one episode: show notes, download, play, marks |
+| `player_page.c` | the player |
+| `playing.c` | no page: the episode that is played, for all of them |
 | `dialogs.c` | questions, messages, waiting |
 | `keyboard.c` | typing words (Latin, Arabic) and web addresses |
 | `text.c` | text of any language: order, joined letters, line breaks |
@@ -72,6 +76,7 @@ Each page is one function in `src/ui/..._page.c` with a loop of its own: `tick` 
 | add a list, such as "longer than an hour" | `EpisodeFilter` in `storage/storage.h` and its condition in `storage.c` |
 | add a page, or something to a page | `src/ui`, see "The screens" |
 | understand another tag in show notes | `open_tag` in `page/html.c`, and a line in `tests/page_test.c` |
+| play another kind of file | a file beside `playback/mp3.c`, and `tests/check_audio.py` |
 | add a module | a folder in `src`, a `module(...)` line in `CMakeLists.txt`, its rule in `tests/check_layers.py`, a row above |
 
 **The database:** never change a migration that was released. Add another one, and the file on the SD card is updated when the app starts.

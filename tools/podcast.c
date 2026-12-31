@@ -41,7 +41,7 @@ static void list_episodes(const EpisodeList *list)
         char day[16] = "?";
         time_t when = (time_t)e->published;
         if (when) strftime(day, sizeof day, "%Y-%m-%d", gmtime(&when));
-        printf("%lld\t%s\t%d:%02d\t%s%s%s\t%s\n", (long long)e->id, day, e->duration / 60, e->duration % 60, e->is_new ? "N" : "-", e->file ? "D" : "-", e->played ? "P" : "-", e->title ? e->title : "");
+        printf("%lld\t%s\t%d:%02d\t%s%s%s\t%s\n", (long long)e->id, day, e->duration / 60, e->duration % 60, e->is_new ? "N" : "-", e->file ? "D" : "-", e->played ? "P" : e->position ? "S" : "-", e->title ? e->title : "");
     }
 }
 
@@ -73,12 +73,13 @@ int main(int argc, char **argv)
         episode_clear(&e);
     } else if (!strcmp(command, "download") && value) { AppReport r = app_download(app, atoll(value), watch); result = show(&r, "download"); }
     else if (!strcmp(command, "delete") && value) result = !app_delete_download(app, atoll(value));
+    else if (!strcmp(command, "listened") && argc > 5) result = !app_listened(app, atoll(value), atoi(argv[4]), atoi(argv[5]), time(NULL));
     else if (!strcmp(command, "remove") && value) result = !app_unsubscribe(app, atoll(value));
     else if (!strcmp(command, "import") && value) { int n = app_import_opml(app, value); printf("%d imported\n", n); result = n < 0; }
     else if (!strcmp(command, "export") && value) result = !app_export_opml(app, value);
     else {
         puts("podcast FOLDER add ADDRESS | feeds | refresh | episodes [FEED] | notes EPISODE | download EPISODE\n"
-             "               delete EPISODE | remove FEED | import FILE.opml | export FILE.opml");
+             "               delete EPISODE | listened EPISODE SECONDS DURATION | remove FEED | import FILE.opml | export FILE.opml");
         result = 2;
     }
     app_close(app);

@@ -265,6 +265,16 @@ bool app_delete_download(App *a, int64_t id)
     return storage_set_file(a->storage, id, NULL);
 }
 
+bool app_listened(App *a, int64_t id, int seconds, int duration, int64_t now)
+{
+    bool over = duration > 60 && seconds >= duration - 30;
+    bool ok = storage_begin(a->storage) && storage_set_position(a->storage, id, seconds, now) && (duration <= 0 || storage_set_duration(a->storage, id, duration))
+        && (!over || storage_set_played(a->storage, id, true));
+    if (ok && storage_commit(a->storage)) return true;
+    storage_rollback(a->storage);
+    return false;
+}
+
 // Looks at what is in the folder. Trying the names of every episode takes minutes on an SD card.
 static void delete_files_of(App *a, int64_t feed)
 {

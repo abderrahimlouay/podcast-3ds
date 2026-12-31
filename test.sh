@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the modules for the PC, with memory checks, and runs every test. Needs CMake, GCC, Python 3 and curl (libcurl4-openssl-dev).
+# Builds the modules for the PC, with memory checks, and runs every test. Needs CMake, GCC, Python 3, ffmpeg and curl (libcurl4-openssl-dev).
 set -e
 cd "$(dirname "$0")"
 python3 tests/check_layers.py
@@ -8,7 +8,10 @@ cmake --build build-pc -j 6 >build-pc/build.log 2>&1 || { cat build-pc/build.log
 grep -E 'warning:' build-pc/build.log || true
 python3 tests/check_net.py build-pc/podcast & # half a minute, because one server stays silent
 net=$!
-build-pc/page_test || { wait $net; exit 1; }
-build-pc/sd_test build-pc/sd_test.db || { wait $net; exit 1; }
-build-pc/core_test build-pc/core_test.db || { wait $net; exit 1; }
+python3 tests/check_audio.py build-pc/audio_test &
+audio=$!
+build-pc/page_test || { wait; exit 1; }
+build-pc/sd_test build-pc/sd_test.db || { wait; exit 1; }
+build-pc/core_test build-pc/core_test.db || { wait; exit 1; }
+wait $audio || { wait; exit 1; }
 wait $net

@@ -27,6 +27,8 @@ typedef bool AppEach(void *user, const AppReport *report, int done, int total);
 int app_refresh_all(App *app, AppProgress progress, AppEach *each, void *user); // new episodes
 
 AppReport app_download(App *app, int64_t episode, AppProgress progress); // goes on where the last call stopped
+// How far they listened. The last half minute, usually thanks and music, counts as the end: the episode is then played.
+bool app_listened(App *app, int64_t episode, int seconds, int duration, int64_t now);
 bool app_delete_download(App *app, int64_t episode);
 bool app_unsubscribe(App *app, int64_t feed); // with its downloads
 

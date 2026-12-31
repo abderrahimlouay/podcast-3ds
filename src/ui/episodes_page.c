@@ -29,7 +29,7 @@ static void under_title(const Episode *e, char *out, size_t size)
     char day[24], length[24];
     day_text(e->published, day, sizeof day);
     length_text(e->duration, length, sizeof length);
-    snprintf(out, size, "%s%s%s%s", day, *length ? "  \xC2\xB7  " : "", length, e->played ? "  \xC2\xB7  played" : e->position ? "  \xC2\xB7  started" : "");
+    snprintf(out, size, "%s%s%s%s%s", day, *length ? "  \xC2\xB7  " : "", length, e->file ? "  \xC2\xB7  downloaded" : "", e->played ? "  \xC2\xB7  played" : e->position ? "  \xC2\xB7  started" : "");
 }
 
 // Adds the next piece to the list. false: there is no more.
@@ -51,6 +51,8 @@ static void again(Episode *e) // it may have changed on its own page
 {
     Episode new;
     if (!storage_episode(ui.storage, e->id, &new)) { episode_clear(&new); return; }
+    char *file = e->file;
+    e->file = new.file; new.file = file;
     e->is_new = new.is_new; e->played = new.played; e->favorite = new.favorite; e->position = new.position;
     episode_clear(&new);
 }
@@ -67,7 +69,7 @@ static void draw_top(const EpisodeSource *from, const Episode *e, const Layout *
         label(text, 16, y + 8, 14, t.faint, false, TEXT_LEFT, TOP_W - 32);
         label(podcast, 16, y + 30, 14, t.faint, true, TEXT_LEFT, TOP_W - 32);
         label(e->favorite ? "\xE2\x98\x85" : "", TOP_W - 16, y + 6, 16, t.star, false, TEXT_RIGHT, 0);
-        label("A  show notes     Y  played     X  favourite", 16, SCREEN_H - 24, 13, t.faint, false, TEXT_LEFT, 0);
+        label("A  open     Y  played     X  favourite", 16, SCREEN_H - 24, 13, t.faint, false, TEXT_LEFT, 0);
     }
     box(0, 0, TOP_W, 29, t.panel);
     box(0, 29, TOP_W, 1, t.line);
@@ -124,7 +126,7 @@ void episodes_page(const EpisodeSource *from)
         }
         if (e && star && storage_set_favorite(ui.storage, e->id, !e->favorite)) { again(e); awake = 3; }
         if (e && played && storage_set_played(ui.storage, e->id, !e->played)) { again(e); awake = 3; }
-        if (open >= 0 && !done) { notes_page(list.items[open].id); again(&list.items[open]); fresh(); }
+        if (open >= 0 && !done) { notes_page(list.items[open].id, false); again(&list.items[open]); fresh(); }
     }
     layout_free(&title);
     episode_list_free(&list);

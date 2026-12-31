@@ -1,0 +1,130 @@
+// The episode that is being played, on every page: remembers the place, and notices the end.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "screen.h"
+#include "../platform/platform.h"
+
+enum { SAVE_EVERY = 30 }; // seconds; more often would only wear the SD card
+
+static struct { int64_t id, feed; char title[200], podcast[100]; int position, saved; bool sounding; } now;
+bool library_busy;
+
+int64_t playing_id(void) { return now.id; }
+int64_t playing_feed(void) { return now.feed; }
+const char *playing_title(void) { return now.title; }
+const char *playing_podcast(void) { return now.podcast; }
+
+static void save(void)
+{
+    if (!now.id || !player_is_open()) return;
+    now.position = (int)player_position();
+    if (now.position == now.saved) return;
+    if (app_listened(ui.app, now.id, now.position, (int)(player_duration() + .5), time(NULL))) now.saved = now.position;
+}
+
+static void sound(bool on) // keeps the console awake for as long as it plays
+{
+    if (on != now.sounding) platform_awake(on);
+    now.sounding = on;
+    player_pause(!on);
+    awake = 3;
+}
+
+void playing_close(void)
+{
+    if (now.sounding) sound(false);
+    if (!library_busy) save();
+    if (player_is_open()) {
+        PlayerHealth h = player_health();
+        FILE *f = fopen("sdmc:/3ds/podcast/player.txt", "a"); // to see how hard the console has to work
+        if (f) { fprintf(f, "%.60s: load %d%%, gaps %d, at %d s of %d\n", now.title, h.load, h.gaps, now.position, (int)player_duration()); fclose(f); }
+    }
+    player_close();
+    memset(&now, 0, sizeof now);
+}
+
+static bool know(int64_t id, Episode *e)
+{
+    Feed f;
+    bool ok = storage_episode(ui.storage, id, e) && e->file;
+    if (ok) {
+        now.id = id; now.feed = e->feed_id; now.position = now.saved = e->position;
+        snprintf(now.title, sizeof now.title, "%s", e->title ? e->title : "?");
+        storage_feed(ui.storage, e->feed_id, &f);
+        snprintf(now.podcast, sizeof now.podcast, "%s", f.title ? f.title : "");
+        feed_clear(&f);
+    }
+    return ok;
+}
+
+void playing_restore(void) // the one of the last time; its file is opened when they press play
+{
+    char *last = storage_setting(ui.storage, "playing");
+    Episode e = { 0 };
+    if (last) know(atoll(last), &e);
+    episode_clear(&e);
+    free(last);
+}
+
+bool playing_start(int64_t id)
+{
+    if (now.id == id && player_is_open()) { sound(true); return true; }
+    if (now.id != id) playing_close();
+    Episode e = { 0 };
+    PlayerResult r = PLAYER_NO_FILE;
+    if (know(id, &e)) r = player_open(e.file, e.position);
+    episode_clear(&e);
+    if (r == PLAYER_OK) {
+        char text[24];
+        snprintf(text, sizeof text, "%lld", (long long)id);
+        storage_set_setting(ui.storage, "playing", text);
+        sound(true);
+        return true;
+    }
+    if (r == PLAYER_NO_FILE) { storage_set_file(ui.storage, id, NULL); memset(&now, 0, sizeof now); }
+    ui_message("It cannot be played", r == PLAYER_NO_FILE ? "Its file is not on the SD card any more. Please download it again."
+        : r == PLAYER_UNKNOWN ? "Only MP3 can be played so far, and this file is something else, or damaged."
+        : r == PLAYER_NO_SOUND ? "The console's sound file is missing: /3ds/dspfirm.cdc. The program DSP1 makes it, once."
+        : "There is not enough memory.");
+    return false;
+}
+
+void playing_toggle(void)
+{
+    if (!now.id) return;
+    if (!now.sounding) { if (player_ended()) player_seek(0); playing_start(now.id); }
+    else { sound(false); if (!library_busy) save(); }
+}
+
+bool playing_sounds(void) { return now.sounding; }
+
+void playing_seek(double seconds)
+{
+    if (!player_is_open() && !playing_start(now.id)) return;
+    double most = player_duration() - 1;
+    player_seek(seconds > most ? most : seconds < 0 ? 0 : seconds);
+    awake = 3;
+}
+
+void playing_step(void) // from tick, on every page
+{
+    static bool shown_closed;
+    bool closed = platform_lid_closed();
+    if (closed != shown_closed) { shown_closed = closed; awake = 3; }
+    if (closed) awake = 0;
+    if (!now.sounding) return;
+    now.position = (int)player_position();
+    if (player_ended()) sound(false); // app_listened sees that it is over
+    if (!library_busy && (!now.sounding || abs(now.position - now.saved) >= SAVE_EVERY)) save();
+}
+
+int playing_position(void) { return player_is_open() ? (int)player_position() : now.position; }
+
+void clock_text(int seconds, char *out, size_t size)
+{
+    if (seconds < 0) seconds = 0;
+    if (seconds >= 3600) snprintf(out, size, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    else snprintf(out, size, "%d:%02d", seconds / 60, seconds % 60);
+}

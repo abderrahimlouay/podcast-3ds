@@ -2,5 +2,26 @@
 #pragma once
 #include <stdbool.h>
 
+// ---- network.c ----
 bool platform_network_start(void); // before anything of net. false: no connections, the rest of the app works
 void platform_network_stop(void);
+
+// ---- power.c ----
+void platform_power_start(void);
+void platform_power_stop(void);
+void platform_awake(bool on); // while on, closing the lid does not stop the program. Counted: as many false as true
+bool platform_lid_closed(void); // call it often: it also turns the light of the screens off and on
+
+// ---- player.c: one audio file, played by a thread of its own ----
+typedef enum { PLAYER_OK, PLAYER_NO_FILE, PLAYER_UNKNOWN, PLAYER_NO_MEMORY, PLAYER_NO_SOUND } PlayerResult; // NO_SOUND: dspfirm.cdc is missing
+PlayerResult player_open(const char *path, double seconds); // paused at this place; closes the one before
+void player_close(void);
+bool player_is_open(void);
+void player_pause(bool paused);
+bool player_paused(void);
+void player_seek(double seconds);
+double player_position(void); // of what is heard now
+double player_duration(void);
+bool player_ended(void);
+typedef struct { int load, gaps; } PlayerHealth; // percent of the processor for decoding; times the sound ran out
+PlayerHealth player_health(void);

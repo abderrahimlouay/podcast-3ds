@@ -23,10 +23,12 @@ int main(void)
     if (!ui_start()) refuse("The fonts could not be read.");
     else {
         platform_network_start();
+        platform_power_start();
         App *app = app_open("sdmc:/3ds/podcast", "romfs:/cacert.pem");
         if (app) ui_run(app);
         else ui_message("The library cannot be opened", "It is /3ds/podcast/library.db on the SD card. Is the card full, or locked?");
         app_close(app);
+        platform_power_stop();
         platform_network_stop();
         ui_stop();
     }

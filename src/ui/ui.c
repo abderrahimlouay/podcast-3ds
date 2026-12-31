@@ -31,7 +31,9 @@ void ui_run(App *app)
     ui = (Ui){ .app = app, .storage = app_storage(app) };
     ui.text_size = setting("text_size", 1) & 3;
     set_theme(setting("dark", 0));
+    playing_restore();
     feeds_page();
+    playing_close();
 }
 
 void ui_stop(void)

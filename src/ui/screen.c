@@ -43,6 +43,7 @@ bool tick(void)
         touching = false;
     }
     if (down || held || up) awake = 3;
+    playing_step();
     return true;
 }
 bool begin(void) // false when nothing changed: the last picture stays and the battery rests
