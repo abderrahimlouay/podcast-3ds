@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 typedef struct Audio Audio;
-typedef enum { AUDIO_OK, AUDIO_NO_FILE, AUDIO_UNKNOWN, AUDIO_NO_MEMORY } AudioResult; // UNKNOWN: not MP3, or broken
+typedef enum { AUDIO_OK, AUDIO_NO_FILE, AUDIO_UNKNOWN, AUDIO_NO_MEMORY } AudioResult; // UNKNOWN: not MP3, AAC in MP4, or Opus; or broken
 
 AudioResult audio_open(const char *path, Audio **audio);
 void audio_close(Audio *audio);

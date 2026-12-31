@@ -1,6 +1,6 @@
 // MP3. dr_mp3 decodes single frames; finding them, the duration and seeking are here, because its own seeking
 // reads the file from the start, which takes the console minutes in a long episode.
-#include "audio.h"
+#include "decoder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,14 +13,14 @@
 
 enum { BLOCK = 32 << 10, SECOND_LIMIT = 24 * 3600 };
 
-struct Audio {
+typedef struct {
+    Audio audio;
     FILE *file;
     int64_t start, end;    // where the frames are in the file
     int64_t at;            // file offset of data[used]
     int used, filled;
-    int rate, channels, samples; // samples: in a frame
+    int samples;           // in a frame
     uint32_t frame_kind;   // the bits that all frames of a file share
-    double duration;
     int64_t frame;         // number of the next one
     bool constant;         // every frame has the same bit rate
     bool has_table;
@@ -31,7 +31,7 @@ struct Audio {
     drmp3dec decoder;
     int16_t pcm[1152 * 2];
     uint8_t data[BLOCK];
-};
+} Mp3;
 
 typedef struct { int size, rate, channels, samples, kbps; } Frame;
 
@@ -55,7 +55,7 @@ static uint32_t big(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)
 
 // ---- reading ----
 
-static void go(Audio *a, int64_t offset)
+static void go(Mp3 *a, int64_t offset)
 {
     int64_t inside = offset - a->at + a->used;
     if (inside >= 0 && inside <= a->filled) a->used = (int)inside; // it is in memory
@@ -63,7 +63,7 @@ static void go(Audio *a, int64_t offset)
     a->at = offset;
 }
 
-static bool have(Audio *a, int bytes) // at data + used
+static bool have(Mp3 *a, int bytes) // at data + used
 {
     if (a->filled - a->used >= bytes) return true;
     memmove(a->data, a->data + a->used, (size_t)(a->filled - a->used));
@@ -74,10 +74,10 @@ static bool have(Audio *a, int bytes) // at data + used
     return a->filled >= bytes;
 }
 
-static void step(Audio *a, int bytes) { a->used += bytes; a->at += bytes; }
+static void step(Mp3 *a, int bytes) { a->used += bytes; a->at += bytes; }
 
 // Goes to the next real frame; what looks like one must be followed by another. false: there is none.
-static bool find(Audio *a, Frame *f)
+static bool find(Mp3 *a, Frame *f)
 {
     for (; a->at < a->end && have(a, 4); step(a, 1)) {
         const uint8_t *h = a->data + a->used;
@@ -95,7 +95,7 @@ static bool find(Audio *a, Frame *f)
 
 // ---- opening ----
 
-static void skip_tags(Audio *a) // ID3 at the beginning; the cover picture in it can be larger than a minute of sound
+static void skip_tags(Mp3 *a) // ID3 at the beginning; the cover picture in it can be larger than a minute of sound
 {
     while (have(a, 10) && !memcmp(a->data + a->used, "ID3", 3)) {
         const uint8_t *t = a->data + a->used;
@@ -105,7 +105,7 @@ static void skip_tags(Audio *a) // ID3 at the beginning; the cover picture in it
 }
 
 // The first frame can hold a description of the file instead of sound.
-static bool describe(Audio *a, const Frame *f, int64_t *frames)
+static bool describe(Mp3 *a, const Frame *f, int64_t *frames)
 {
     const uint8_t *h = a->data + a->used;
     int side = f->samples == 1152 ? (f->channels == 2 ? 32 : 17) : (f->channels == 2 ? 17 : 9);
@@ -123,13 +123,89 @@ static bool describe(Audio *a, const Frame *f, int64_t *frames)
     return false;
 }
 
-AudioResult audio_open(const char *path, Audio **out)
+// ---- playing ----
+
+static void remember(Mp3 *a)
+{
+    int second = (int)(a->frame * a->samples / a->audio.rate);
+    if (second < a->seconds && !a->seen[second]) a->seen[second] = (uint32_t)(a->at - a->start) + 1;
+}
+
+static int read_it(Audio *audio, int16_t *out)
+{
+    Mp3 *a = (Mp3 *)audio;
+    Frame f;
+    while (find(a, &f)) {
+        drmp3dec_frame_info info = { 0 };
+        remember(a);
+        int n = drmp3dec_decode_frame(&a->decoder, a->data + a->used, f.size, a->pcm, &info);
+        step(a, f.size);
+        a->frame++;
+        if (n <= 0) continue; // the first frames after a seek need the ones before them
+        if (info.channels == a->audio.channels) memcpy(out, a->pcm, (size_t)n * (size_t)a->audio.channels * sizeof *out);
+        else if (a->audio.channels == 2) for (int i = 0; i < n; i++) out[i * 2] = out[i * 2 + 1] = a->pcm[i];
+        else for (int i = 0; i < n; i++) out[i] = (int16_t)((a->pcm[i * 2] + a->pcm[i * 2 + 1]) / 2);
+        return n;
+    }
+    return 0;
+}
+
+static void seek_it(Audio *audio, double seconds)
+{
+    Mp3 *a = (Mp3 *)audio;
+    int64_t wanted = (int64_t)(seconds * a->audio.rate / a->samples);
+    int second = (int)seconds;
+    double ahead = (double)(wanted - a->frame) * a->samples / a->audio.rate;
+    if (wanted == 0) { go(a, a->start); a->frame = 0; }
+    else if (a->constant) {
+        go(a, a->start + (int64_t)(wanted * a->bytes_per_frame)); // padding makes frames differ by one byte: find() corrects it
+        a->frame = wanted;
+        if (a->at > a->start) go(a, a->at - 1);
+    } else {
+        // Known places first, so that going back and forth by some seconds is exact.
+        while (second > 0 && (second >= a->seconds || !a->seen[second]) && second > (int)seconds - 60) second--;
+        if (second < a->seconds && a->seen[second]) {
+            if (ahead < 0 || ahead > seconds - second) {
+                go(a, a->start + a->seen[second] - 1);
+                a->frame = ((int64_t)second * a->audio.rate + a->samples - 1) / a->samples;
+            }
+        } else if (ahead < 0 || ahead > 60) {
+            double part = seconds / a->audio.duration;
+            if (a->has_table) {
+                int i = (int)(part * 100);
+                if (i > 99) i = 99;
+                double low = a->table[i], high = i < 99 ? a->table[i + 1] : 256;
+                part = (low + (high - low) * (part * 100 - i)) / 256;
+            }
+            go(a, a->start + (int64_t)(part * (double)(a->end - a->start)));
+            a->frame = wanted;
+        }
+        Frame f; // the rest from frame to frame
+        while (a->frame < wanted && find(a, &f)) { remember(a); step(a, f.size); a->frame++; }
+    }
+    drmp3dec_init(&a->decoder);
+}
+
+static double position(const Audio *audio) { const Mp3 *a = (const Mp3 *)audio; return (double)a->frame * a->samples / audio->rate; }
+
+static void close_it(Audio *audio)
+{
+    Mp3 *a = (Mp3 *)audio;
+    fclose(a->file);
+    free(a->seen);
+    free(a);
+}
+
+static const Decoder MP3 = { close_it, read_it, seek_it, position };
+
+AudioResult mp3_open(const char *path, Audio **out)
 {
     Frame f;
-    Audio *a = calloc(1, sizeof *a);
+    Mp3 *a = calloc(1, sizeof *a);
     *out = NULL;
     if (!a) return AUDIO_NO_MEMORY;
     if (!(a->file = fopen(path, "rb"))) { free(a); return AUDIO_NO_FILE; }
+    a->audio.decoder = &MP3;
     setvbuf(a->file, NULL, _IONBF, 0); // we have a buffer
     fseek(a->file, 0, SEEK_END);
     a->end = ftell(a->file);
@@ -144,100 +220,24 @@ AudioResult audio_open(const char *path, Audio **out)
     if (a->end > sound + (1 << 20)) a->end = sound + (1 << 20); // a video or a web page: do not search all of it
     bool found = find(a, &f);
     a->end = search_end;
-    if (!found) { audio_close(a); return AUDIO_UNKNOWN; }
+    if (!found) { close_it(&a->audio); return AUDIO_UNKNOWN; }
     a->frame_kind = kind(a->data + a->used);
-    a->rate = f.rate; a->channels = f.channels; a->samples = f.samples;
+    a->audio.rate = f.rate; a->audio.channels = f.channels; a->samples = f.samples;
     a->constant = true;
     a->start = a->at;
     if (describe(a, &f, &frames)) {
         step(a, f.size);
-        if (!find(a, &f)) { audio_close(a); return AUDIO_UNKNOWN; }
+        if (!find(a, &f)) { close_it(&a->audio); return AUDIO_UNKNOWN; }
         a->start = a->at;
     }
     a->bytes_per_frame = a->samples / 8.0 * f.kbps * 1000 / f.rate;
     if (frames > 0 && !a->constant) a->bytes_per_frame = (double)(a->end - a->start) / frames;
     if (frames <= 0 || a->constant) frames = (int64_t)((a->end - a->start) / a->bytes_per_frame + 0.5);
-    a->duration = (double)frames * a->samples / a->rate;
-    a->seconds = a->duration < SECOND_LIMIT ? (int)a->duration + 2 : SECOND_LIMIT;
+    a->audio.duration = (double)frames * a->samples / a->audio.rate;
+    a->seconds = a->audio.duration < SECOND_LIMIT ? (int)a->audio.duration + 2 : SECOND_LIMIT;
     a->seen = calloc((size_t)a->seconds, sizeof *a->seen);
-    if (!a->seen) { audio_close(a); return AUDIO_NO_MEMORY; }
+    if (!a->seen) { close_it(&a->audio); return AUDIO_NO_MEMORY; }
     drmp3dec_init(&a->decoder);
-    *out = a;
+    *out = &a->audio;
     return AUDIO_OK;
-}
-
-void audio_close(Audio *a)
-{
-    if (!a) return;
-    fclose(a->file);
-    free(a->seen);
-    free(a);
-}
-
-int audio_rate(const Audio *a) { return a->rate; }
-int audio_channels(const Audio *a) { return a->channels; }
-double audio_duration(const Audio *a) { return a->duration; }
-double audio_position(const Audio *a) { return (double)a->frame * a->samples / a->rate; }
-
-// ---- playing ----
-
-static void remember(Audio *a)
-{
-    int second = (int)(a->frame * a->samples / a->rate);
-    if (second < a->seconds && !a->seen[second]) a->seen[second] = (uint32_t)(a->at - a->start) + 1;
-}
-
-int audio_read(Audio *a, int16_t *out)
-{
-    Frame f;
-    while (find(a, &f)) {
-        drmp3dec_frame_info info = { 0 };
-        remember(a);
-        int n = drmp3dec_decode_frame(&a->decoder, a->data + a->used, f.size, a->pcm, &info);
-        step(a, f.size);
-        a->frame++;
-        if (n <= 0) continue; // the first frames after a seek need the ones before them
-        if (info.channels == a->channels) memcpy(out, a->pcm, (size_t)n * (size_t)a->channels * sizeof *out);
-        else if (a->channels == 2) for (int i = 0; i < n; i++) out[i * 2] = out[i * 2 + 1] = a->pcm[i];
-        else for (int i = 0; i < n; i++) out[i] = (int16_t)((a->pcm[i * 2] + a->pcm[i * 2 + 1]) / 2);
-        return n;
-    }
-    return 0;
-}
-
-void audio_seek(Audio *a, double seconds)
-{
-    if (seconds > a->duration) seconds = a->duration;
-    if (seconds < 0) seconds = 0;
-    int64_t wanted = (int64_t)(seconds * a->rate / a->samples);
-    int second = (int)seconds;
-    double ahead = (double)(wanted - a->frame) * a->samples / a->rate;
-    if (wanted == 0) { go(a, a->start); a->frame = 0; }
-    else if (a->constant) {
-        go(a, a->start + (int64_t)(wanted * a->bytes_per_frame)); // padding makes frames differ by one byte: find() corrects it
-        a->frame = wanted;
-        if (a->at > a->start) go(a, a->at - 1);
-    } else {
-        // Known places first, so that going back and forth by some seconds is exact.
-        while (second > 0 && (second >= a->seconds || !a->seen[second]) && second > (int)seconds - 60) second--;
-        if (second < a->seconds && a->seen[second]) {
-            if (ahead < 0 || ahead > seconds - second) {
-                go(a, a->start + a->seen[second] - 1);
-                a->frame = ((int64_t)second * a->rate + a->samples - 1) / a->samples;
-            }
-        } else if (ahead < 0 || ahead > 60) {
-            double part = seconds / a->duration;
-            if (a->has_table) {
-                int i = (int)(part * 100);
-                if (i > 99) i = 99;
-                double low = a->table[i], high = i < 99 ? a->table[i + 1] : 256;
-                part = (low + (high - low) * (part * 100 - i)) / 256;
-            }
-            go(a, a->start + (int64_t)(part * (double)(a->end - a->start)));
-            a->frame = wanted;
-        }
-        Frame f; // the rest from frame to frame
-        while (a->frame < wanted && find(a, &f)) { remember(a); step(a, f.size); a->frame++; }
-    }
-    drmp3dec_init(&a->decoder);
 }

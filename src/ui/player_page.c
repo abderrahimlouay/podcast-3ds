@@ -20,13 +20,14 @@ void player_page(void)
     Layout title = layout_make(&(Page){ &run, 1, 1 }, TOP_W - 32, 20);
     int shown = -1, wanted = -1; // wanted: where the pen is on the line of time
     fresh();
-    for (bool done = false, notes = false; !done && tick(); ) {
+    for (bool done = false, notes = false, speed = false; !done && tick(); ) {
         int at = playing_position(), whole = player_is_open() ? (int)(player_duration() + .5) : e.duration, jump = 0;
         bool toggle = down & KEY_A;
         u32 again = hidKeysDownRepeat();
         if (again & (KEY_LEFT | KEY_L)) jump = -BACK;
         if (again & (KEY_RIGHT | KEY_R)) jump = FORWARD;
         notes = down & KEY_X;
+        speed = down & KEY_Y;
         done = down & KEY_B;
         if (touching && inside(0, 22, LOW_W, 44, start_x, start_y)) {
             int x = tx < LINE_X ? 0 : tx > LINE_X + LINE_W ? LINE_W : tx - LINE_X;
@@ -53,11 +54,22 @@ void player_page(void)
             if (quiet_button(10, 84, 84, 72, "-10 s")) jump = -BACK;
             toggle |= button(102, 84, 116, 72, playing_sounds() ? "Pause (A)" : "Play (A)", t.accent, 0xFFFFFF);
             if (quiet_button(226, 84, 84, 72, "+30 s")) jump = FORWARD;
-            done |= quiet_button(10, 190, 146, 42, "Back (B)");
-            notes |= quiet_button(164, 190, 146, 42, "Show notes (X)");
+            done |= quiet_button(10, 190, 84, 42, "Back (B)");
+            char rate[24];
+            snprintf(rate, sizeof rate, "%d.%02dx (Y)", playing_speed() / 100, playing_speed() % 100);
+            speed |= quiet_button(102, 190, 116, 42, rate);
+            notes |= quiet_button(226, 190, 84, 42, "Notes (X)");
             end();
         }
         if (toggle) playing_toggle();
+        if (speed) {
+            static const char *const names[] = { "0.75x", "1x", "1.25x", "1.5x", "1.75x", "2x", "2.5x" };
+            static const int percent[] = { 75, 100, 125, 150, 175, 200, 250 };
+            int now = 1, count = sizeof percent / sizeof *percent;
+            for (int i = 0; i < count; i++) if (percent[i] == playing_speed()) now = i;
+            if ((now = choose("Speed", names, count, now)) >= 0) playing_set_speed(percent[now]);
+            fresh();
+        }
         if (jump) playing_seek(at + jump);
         if (notes && !done) { notes_page(playing_id(), true); done = !playing_id(); fresh(); }
     }

@@ -24,6 +24,7 @@ bool player_is_open(void);
 void player_pause(bool paused);
 bool player_paused(void);
 void player_seek(double seconds);
+void player_set_speed(double speed); // 0.5 to 3; also for the files opened later
 double player_position(void); // of what is heard now
 double player_duration(void);
 bool player_ended(void);

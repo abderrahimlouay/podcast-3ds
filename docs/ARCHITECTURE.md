@@ -23,7 +23,7 @@ The app is a set of small modules, one folder each in `src`. Each does one job a
 | `parser` | Turns RSS, Atom and OPML text into the model | `model` | yes |
 | `storage` | Keeps subscriptions, episodes, queue and settings (SQLite) | `model` | yes |
 | `net` | HTTP requests and downloads | `model` | yes |
-| `playback` | Reads an audio file as samples, with seeking. MP3 so far; speed comes later | `model` | yes |
+| `playback` | Reads an audio file as samples, with seeking: MP3, AAC in MP4, Opus. `stretch` plays them faster or slower at the same pitch | `model` | yes |
 | `app` | Joins the modules above into actions. Has the rules, no drawing | all above | yes |
 | `page` | Turns show notes (HTML) into pieces of styled text | nothing | yes |
 | `ui` | Shows what `app` says, tells it what was pressed | `app`, `net` for its results, `storage` to read lists and set marks, `page`, `platform`, `model` | yes |
@@ -76,7 +76,7 @@ Each page is one function in `src/ui/..._page.c` with a loop of its own: `tick` 
 | add a list, such as "longer than an hour" | `EpisodeFilter` in `storage/storage.h` and its condition in `storage.c` |
 | add a page, or something to a page | `src/ui`, see "The screens" |
 | understand another tag in show notes | `open_tag` in `page/html.c`, and a line in `tests/page_test.c` |
-| play another kind of file | a file beside `playback/mp3.c`, and `tests/check_audio.py` |
+| play another kind of file | a file beside `playback/mp3.c`, a line in `decoder.h` and `audio.c`, and `tests/check_audio.py` |
 | add a module | a folder in `src`, a `module(...)` line in `CMakeLists.txt`, its rule in `tests/check_layers.py`, a row above |
 
 **The database:** never change a migration that was released. Add another one, and the file on the SD card is updated when the app starts.

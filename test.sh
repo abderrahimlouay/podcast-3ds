@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the modules for the PC, with memory checks, and runs every test. Needs CMake, GCC, Python 3, ffmpeg and curl (libcurl4-openssl-dev).
+# Builds the modules for the PC, with memory checks, and runs every test. Needs CMake, GCC, Python 3, ffmpeg, curl (libcurl4-openssl-dev) and opusfile (libopusfile-dev).
 set -e
 cd "$(dirname "$0")"
 python3 tests/check_layers.py

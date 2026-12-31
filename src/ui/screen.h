@@ -79,6 +79,8 @@ void playing_close(void); // before its file is deleted
 bool playing_sounds(void);
 int64_t playing_id(void), playing_feed(void); // 0: none
 int playing_position(void);
+int playing_speed(void); // percent
+void playing_set_speed(int percent);
 const char *playing_title(void), *playing_podcast(void);
 void clock_text(int seconds, char *out, size_t size); // 1:02:03
 

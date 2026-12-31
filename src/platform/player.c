@@ -1,16 +1,17 @@
 // Decodes ahead into a ring of buffers that the sound chip plays one after the other.
 #include "platform.h"
-#include "../playback/audio.h"
+#include "../playback/stretch.h"
 #include <3ds.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { BUFFERS = 16, PIECES = 4, FRAMES = PIECES * AUDIO_PIECE }; // 1.6 s at 44100 Hz: the SD card pauses at times
+enum { BUFFERS = 16, FRAMES = 4608 }; // 1.6 s at 44100 Hz: the SD card pauses at times
 
 static struct {
     LightLock lock; // for everything below, between the thread and the rest of the app
     Thread thread;
     Audio *audio;
+    Stretch *stretch;
     ndspWaveBuf buffers[BUFFERS];
     double starts[BUFFERS]; // the place in the episode where each begins
     int16_t *samples;
@@ -23,6 +24,7 @@ static struct {
     u64 busy, decoded;      // ticks spent, and ticks of sound made
 } p;
 static bool ready;
+static double speed = 1;
 static const char *volatile doing = "none";
 const char *player_doing(void) { return doing; }
 
@@ -39,10 +41,9 @@ static void fill(ndspWaveBuf *b, int index)
 {
     const int channels = audio_channels(p.audio), rate = audio_rate(p.audio);
     int16_t *out = p.samples + (size_t)index * FRAMES * 2;
-    int frames = 0, n;
     u64 before = svcGetSystemTick();
-    p.starts[index] = audio_position(p.audio);
-    for (int i = 0; i < PIECES && (n = audio_read(p.audio, out + frames * channels)) > 0; i++) frames += n;
+    p.starts[index] = stretch_position(p.stretch);
+    const int frames = stretch_read(p.stretch, out, FRAMES);
     p.busy += svcGetSystemTick() - before;
     p.decoded += (u64)frames * SYSCLOCK_ARM11 / (u32)rate;
     if (!frames) { p.drained = true; return; }
@@ -89,8 +90,10 @@ PlayerResult player_open(const char *path, double seconds)
     LightLock_Init(&p.lock);
     p.audio = audio;
     p.samples = linearAlloc(BUFFERS * FRAMES * 2 * sizeof *p.samples);
-    if (!p.samples) { player_close(); return PLAYER_NO_MEMORY; }
-    audio_seek(audio, seconds);
+    p.stretch = stretch_new(audio);
+    if (!p.samples || !p.stretch) { player_close(); return PLAYER_NO_MEMORY; }
+    stretch_set_speed(p.stretch, speed);
+    stretch_seek(p.stretch, seconds);
     p.place = audio_position(audio);
     p.paused = true;
     ndspSetOutputMode(NDSP_OUTPUT_STEREO);
@@ -103,7 +106,7 @@ PlayerResult player_open(const char *path, double seconds)
     ndspChnSetPaused(0, true);
     s32 priority = 0x30;
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
-    p.thread = threadCreate(work, NULL, 64 << 10, priority - 1, -2, false); // before the screens: they can wait, the sound cannot
+    p.thread = threadCreate(work, NULL, 128 << 10, priority - 1, -2, false); // before the screens: they can wait, the sound cannot
     if (!p.thread) { player_close(); return PLAYER_NO_MEMORY; }
     return PLAYER_OK;
 }
@@ -116,6 +119,7 @@ void player_close(void)
     if (p.thread) { threadJoin(p.thread, U64_MAX); threadFree(p.thread); }
     ndspChnWaveBufClear(0);
     ndspChnReset(0);
+    stretch_free(p.stretch);
     audio_close(p.audio);
     linearFree(p.samples);
     memset(&p, 0, sizeof p);
@@ -143,24 +147,29 @@ double player_position(void)
     LightLock_Lock(&p.lock);
     double place = p.place;
     for (int i = 0; i < BUFFERS && !p.ended; i++) if (p.buffers[i].status == NDSP_WBUF_PLAYING)
-        place = p.starts[i] + (double)ndspChnGetSamplePos(0) / audio_rate(p.audio);
+        place = p.starts[i] + ndspChnGetSamplePos(0) * speed / audio_rate(p.audio);
     p.place = place;
     LightLock_Unlock(&p.lock);
     return place;
 }
 
-void player_seek(double seconds)
+static void seek(double seconds, double at_speed)
 {
-    if (!p.audio) return;
+    if (!p.audio) { speed = at_speed; return; }
     LightLock_Lock(&p.lock);
+    speed = at_speed;
+    stretch_set_speed(p.stretch, speed);
     ndspChnWaveBufClear(0);
     memset(p.buffers, 0, sizeof p.buffers);
     p.next = 0;
-    audio_seek(p.audio, seconds);
+    stretch_seek(p.stretch, seconds);
     p.place = audio_position(p.audio);
     p.drained = p.ended = p.started = false;
     LightLock_Unlock(&p.lock);
 }
+
+void player_seek(double seconds) { seek(seconds, speed); }
+void player_set_speed(double wanted) { if (wanted != speed) seek(player_position(), wanted); }
 
 PlayerHealth player_health(void)
 {

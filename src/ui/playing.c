@@ -10,6 +10,17 @@ enum { SAVE_EVERY = 30 }; // seconds; more often would only wear the SD card
 
 static struct { int64_t id, feed; char title[200], podcast[100]; int position, saved; bool sounding; } now;
 bool library_busy;
+static int speed = 100; // percent
+
+int playing_speed(void) { return speed; }
+void playing_set_speed(int percent)
+{
+    char text[12];
+    speed = percent;
+    player_set_speed(speed / 100.);
+    snprintf(text, sizeof text, "%d", speed);
+    storage_set_setting(ui.storage, "speed", text);
+}
 
 int64_t playing_id(void) { return now.id; }
 int64_t playing_feed(void) { return now.feed; }
@@ -21,8 +32,8 @@ static void health(const char *when) // to see how hard the console has to work;
     PlayerHealth h = player_health();
     FILE *f = fopen("sdmc:/3ds/podcast/player.txt", "a");
     if (!f) return;
-    fprintf(f, "%lld %s, episode %lld at %d s of %d: load %d%%, gaps %d, lid %s\n", (long long)time(NULL), when, (long long)now.id,
-        (int)player_position(), (int)player_duration(), h.load, h.gaps, platform_lid_closed() ? "closed" : "open");
+    fprintf(f, "%lld %s, episode %lld at %d s of %d: load %d%%, gaps %d, lid %s, speed %d%%\n", (long long)time(NULL), when, (long long)now.id,
+        (int)player_position(), (int)player_duration(), h.load, h.gaps, platform_lid_closed() ? "closed" : "open", playing_speed());
     fclose(f);
 }
 
@@ -75,7 +86,11 @@ static bool know(int64_t id, Episode *e)
 
 void playing_restore(void) // the one of the last time; its file is opened when they press play
 {
-    char *last = storage_setting(ui.storage, "playing");
+    char *last = storage_setting(ui.storage, "speed");
+    if (last && atoi(last) >= 50 && atoi(last) <= 300) speed = atoi(last);
+    player_set_speed(speed / 100.);
+    free(last);
+    last = storage_setting(ui.storage, "playing");
     Episode e = { 0 };
     if (last) know(atoll(last), &e);
     episode_clear(&e);
@@ -100,7 +115,7 @@ bool playing_start(int64_t id)
     }
     if (r == PLAYER_NO_FILE) { storage_set_file(ui.storage, id, NULL); memset(&now, 0, sizeof now); }
     ui_message("It cannot be played", r == PLAYER_NO_FILE ? "Its file is not on the SD card any more. Please download it again."
-        : r == PLAYER_UNKNOWN ? "Only MP3 can be played so far, and this file is something else, or damaged."
+        : r == PLAYER_UNKNOWN ? "MP3, AAC (.m4a) and Opus can be played, and this file is something else, or damaged."
         : r == PLAYER_NO_SOUND ? "The console's sound file is missing: /3ds/dspfirm.cdc. The program DSP1 makes it, once."
         : "There is not enough memory.");
     return false;
